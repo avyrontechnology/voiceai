@@ -104,7 +104,7 @@ async def test_assign_overwrites_the_talko_owner_only_when_provided() -> None:
     """An omitted Talko field keeps the stored value (single-entry onboarding)."""
     service, _ = _service()
     number = await service.create(
-        PhoneNumber(number="+9179876543210", talko_partner_id=42, talko_vendor_config_id="vc-1")
+        PhoneNumber(number="+9179876543210", talko_partner_id="42", talko_vendor_config_id="vc-1")
     )
 
     kept = await service.assign(number.id or "", agent_id="agent-1")
@@ -112,11 +112,11 @@ async def test_assign_overwrites_the_talko_owner_only_when_provided() -> None:
     # the stored object, so holding two references would alias one row.
     kept_partner = kept.talko_partner_id
     kept_vendor = kept.talko_vendor_config_id
-    changed = await service.assign(number.id or "", agent_id="agent-2", talko_partner_id=99)
+    changed = await service.assign(number.id or "", agent_id="agent-2", talko_partner_id="99")
 
-    assert kept_partner == 42
+    assert kept_partner == "42"
     assert kept_vendor == "vc-1"
-    assert changed.talko_partner_id == 99
+    assert changed.talko_partner_id == "99"
     assert changed.talko_vendor_config_id == "vc-1"  # still kept
 
 
@@ -203,12 +203,12 @@ async def test_resolve_includes_the_talko_owner_when_set() -> None:
         PhoneNumber(
             number="+9179876543210",
             assigned_agent_id="agent-1",
-            talko_partner_id=42,
+            talko_partner_id="42",
             talko_vendor_config_id="vc-1",
         )
     )
 
     resolved: dict[str, Any] = await service.resolve("+9179876543210")
 
-    assert resolved["talko_partner_id"] == 42
+    assert resolved["talko_partner_id"] == "42"
     assert resolved["talko_vendor_config_id"] == "vc-1"

@@ -44,5 +44,5 @@ class PhoneNumber(BaseFields):
     country: str = DEFAULT_COUNTRY
     assigned_agent_id: str | None = None
     status: str = DEFAULT_STATUS
-    talko_partner_id: int | None = None
+    talko_partner_id: str | None = None
     talko_vendor_config_id: str | None = None

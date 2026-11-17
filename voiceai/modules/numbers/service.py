@@ -70,7 +70,7 @@ class PhoneNumbersService:
         self,
         number_id: str,
         agent_id: str,
-        talko_partner_id: int | None = None,
+        talko_partner_id: str | None = None,
         talko_vendor_config_id: str | None = None,
     ) -> PhoneNumber:
         """Route this number's inbound calls to `agent_id`.

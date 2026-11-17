@@ -79,13 +79,13 @@ def test_resolve_payload_includes_the_talko_owner_when_set() -> None:
         id="n1",
         number="+9179876543210",
         assigned_agent_id="agent-1",
-        talko_partner_id=42,
+        talko_partner_id="42",
         talko_vendor_config_id="vc-1",
     )
 
     assert resolve_payload(record) == {
         "agent_id": "agent-1",
-        "talko_partner_id": 42,
+        "talko_partner_id": "42",
         "talko_vendor_config_id": "vc-1",
     }
 

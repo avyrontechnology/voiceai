@@ -269,7 +269,7 @@ async def test_phone_number_resolve_returns_owner(client):
             "number": "+917965263087",
             "provider": "simulated",
             "country": "IN",
-            "talko_partner_id": 2,
+            "talko_partner_id": "2",
             "talko_vendor_config_id": "6a902efa7157c16288fc8087",
         },
     )
@@ -282,7 +282,7 @@ async def test_phone_number_resolve_returns_owner(client):
     resolve = await client.get("/api/v1/phone-numbers/resolve", params={"number": "917965263087"})
     assert resolve.status_code == 200
     assert resolve.json()["data"]["agent_id"] == "agent-9"
-    assert resolve.json()["data"]["talko_partner_id"] == 2
+    assert resolve.json()["data"]["talko_partner_id"] == "2"
 
     missing = await client.get("/api/v1/phone-numbers/resolve", params={"number": "+919999999999"})
     assert missing.status_code == 404
@@ -297,14 +297,14 @@ async def test_knowledge_base_crud(client):
         json={"name": "Refund policy", "sources": [{"type": "url", "ref": "https://example.com/refunds"}]},
     )
     assert create.status_code == 201
-    kb = create.json()
+    kb = create.json()["data"]
     assert kb["status"] == "ready"
     kb_id = kb["kb_id"]
 
     attach = await client.post(f"/api/v1/knowledgebases/{kb_id}/attach", json={"agent_id": "agent-1"})
-    assert "agent-1" in attach.json()["agent_ids"]
+    assert "agent-1" in attach.json()["data"]["agent_ids"]
 
-    assert (await client.get("/api/v1/knowledgebases")).json()["knowledgebases"][0]["kb_id"] == kb_id
+    assert (await client.get("/api/v1/knowledgebases")).json()["data"]["knowledgebases"][0]["kb_id"] == kb_id
     assert (await client.delete(f"/api/v1/knowledgebases/{kb_id}")).status_code == 200
 
 
@@ -314,8 +314,8 @@ async def test_knowledge_base_crud(client):
 async def test_webhook_crud(client):
     create = await client.post("/api/v1/webhooks", json={"url": "https://example.com/hook", "events": ["call.completed"]})
     assert create.status_code == 201
-    hook_id = create.json()["webhook_id"]
-    assert (await client.get("/api/v1/webhooks")).json()["webhooks"][0]["webhook_id"] == hook_id
+    hook_id = create.json()["data"]["webhook_id"]
+    assert (await client.get("/api/v1/webhooks")).json()["data"]["webhooks"][0]["webhook_id"] == hook_id
     assert (await client.delete(f"/api/v1/webhooks/{hook_id}")).status_code == 200
 
 

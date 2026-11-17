@@ -40,7 +40,7 @@ class CreateNumberRequest(BaseModel):
     number: str = Field(..., min_length=1)
     provider: PhoneNumberProvider = DEFAULT_PROVIDER
     country: str = Field(DEFAULT_COUNTRY, min_length=1)
-    talko_partner_id: int | None = None
+    talko_partner_id: str | None = None
     talko_vendor_config_id: str | None = None
 
 
@@ -57,7 +57,7 @@ class AssignNumberRequest(BaseModel):
     """
 
     agent_id: str = Field(..., min_length=1)
-    talko_partner_id: int | None = None
+    talko_partner_id: str | None = None
     talko_vendor_config_id: str | None = None
 
 
@@ -85,7 +85,7 @@ class PhoneNumberResponse(BaseModel):
     country: str
     assigned_agent_id: str | None = None
     status: str = DEFAULT_STATUS
-    talko_partner_id: int | None = None
+    talko_partner_id: str | None = None
     talko_vendor_config_id: str | None = None
     created_at: Any
 
