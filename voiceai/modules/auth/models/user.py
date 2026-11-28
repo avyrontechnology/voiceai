@@ -93,6 +93,9 @@ class User(BaseFields):
     org_id: str = "default"
     disabled: bool = False
     last_login_at: datetime | None = None
+    #: Talko partner ID (UUID string), fetched from console-core via gRPC.
+    #: None for legacy rows created before the cutover; backfilled on login.
+    partner_id: str | None = None
     #: JWT revocation stamp: access tokens carry it as `ver` and are rejected when it
     #: trails the row. Bumped on role change, password rotation and logout-all, so one
     #: write kills every outstanding access token within its (short) TTL.

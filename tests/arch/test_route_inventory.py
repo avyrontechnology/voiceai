@@ -54,6 +54,7 @@ PINNED_ROUTES: frozenset[str] = frozenset(
         "GET /api/v1/auth/invites",
         "GET /api/v1/auth/me",
         "GET /api/v1/auth/me/teams",
+        "GET /api/v1/auth/partner-status",
         "GET /api/v1/auth/users",
         "GET /api/v1/batches",
         "GET /api/v1/batches/{batch_id}",

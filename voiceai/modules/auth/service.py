@@ -22,6 +22,7 @@ from voiceai.common.errors import ConflictError
 from voiceai.common.ids import new_id
 from voiceai.common.logger import get_logger
 from voiceai.common.tenancy import TenantContext
+from voiceai.core.environment import get_environment
 from voiceai.modules.auth import constants as C
 from voiceai.modules.auth.errors import ForbiddenError, InvalidCredentialsError
 from voiceai.modules.auth.exceptions import ensure_authenticated, ensure_permitted
@@ -207,12 +208,63 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
 
     async def login(self, email: str, password: str, remember: bool, *, client_ip: str) -> tuple[User, SessionTokens]:
         """Check credentials, mint a legacy session plus a JWT pair, stamp last login.
-
+        
+        When ``TALKO_CENTRAL_LOGIN`` is set, delegates authentication to
+        console-core via gRPC ``TalkoLogin`` RPC. Falls back to local MongoDB
+        auth if gRPC is unavailable or returns ``None``.
+        
         Raises:
             TooManyAttemptsError: When the IP exhausted its window.
             InvalidCredentialsError: When the email/password/disabled gate fails.
         """
         await self._limiter.check(client_ip)
+        
+        # Centralized login via console-core gRPC (TalkoLogin RPC)
+        if get_environment().talko_central_login:
+            try:
+                from voiceai.modules.auth.adapters.console_grpc import TalkoAuthServiceClient
+                
+                client = TalkoAuthServiceClient()
+                profile = await client.talko_login(
+                    credential=email, password=password
+                )
+                if profile is not None:
+                    # TalkoLogin succeeded - create or update user locally
+                    user = await self._users.get_by_email(email)
+                    if user is None:
+                        # Create new user from profile
+                        user = User(
+                            user_id=profile["user_id"],
+                            email=profile.get("email", email),
+                            name=profile.get("name", email.split("@")[0]),
+                            password_hash="",  # No local password - auth via console-core
+                            role=profile.get("role", "member"),
+                            partner_id=profile.get("partner_id"),
+                            is_active=profile.get("is_active", True),
+                        )
+                        await self._users.create(user)
+                    else:
+                        # Update existing user with UUID partner_id from console-core
+                        if user.partner_id != profile.get("partner_id"):
+                            user.partner_id = profile.get("partner_id")
+                            await self._users.update_version(user)
+                        if user.disabled != (not profile.get("is_active", True)):
+                            user.disabled = not profile.get("is_active", True)
+                            await self._users.update_version(user)
+                    
+                    legacy = await self._new_session(
+                        user.user_id, user.org_id, ttl_s=C.REMEMBER_TTL_S if remember else C.SESSION_TTL_S, tenant_id=user.tenant_id
+                    )
+                    access, refresh = await self._tokens.mint_jwt_pair(user)
+                    user.last_login_at = utc_now()
+                    await self._store.save_user(user)
+                    await self.audit("login", user_id=user.user_id, email=user.email)
+                    return user, SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
+            except Exception as exc:
+                # gRPC failed - fall through to local auth
+                logger.warning("Central login via gRPC failed: %s", exc)
+        
+        # Local authentication fallback
         user = await self._users.get_by_email(email)
         if not user or user.disabled or not verify_password(password, user.password_hash):
             await self.audit("login_failed", email=email.strip().lower())
@@ -429,6 +481,26 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
         else:
             self._ensure_same_org(user.org_id, principal, "User")
         return user, principal.effective_scopes()
+
+    async def get_partner_status(self, principal: Principal) -> dict:
+        """Live console-core status/plan/feature flags for the caller's partner.
+
+        Console-core owns no knowledge of Obota's own domain (users, agents,
+        etc.) and Obota owns no partner master — this is read-only, fetched
+        live on each call rather than mirrored into Obota's own DB.
+
+        Raises the same errors as `me` (reuses its auth/tenant checks).
+        """
+        user, _scopes = await self.me(principal)
+        if not user.partner_id:
+            return {"partner_id": None, "details": None, "meta": None}
+
+        from voiceai.modules.auth.adapters.console_grpc import get_talko_auth_service_client
+
+        client = get_talko_auth_service_client()
+        details = await client.get_partner_details(user.partner_id)
+        meta = await client.get_partner_meta_data(user.partner_id)
+        return {"partner_id": user.partner_id, "details": details, "meta": meta}
 
     async def redeem_ticket(self, ticket: str | None) -> Principal | None:
         """Swap a single-use ws ticket for its principal (or `None`).

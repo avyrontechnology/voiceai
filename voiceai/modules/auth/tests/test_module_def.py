@@ -35,6 +35,7 @@ def test_router_mounts_the_auth_surface_at_c5() -> None:
             "/auth/logout",
             "/auth/me",
             "/auth/me/teams",
+            "/auth/partner-status",
             "/auth/invite",
             "/auth/invites",
             "/auth/invites/{invite_id}",

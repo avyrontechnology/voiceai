@@ -295,6 +295,17 @@ async def me(principal: PrincipalDep, service: ServiceDep) -> JSONResponse:
     return success_response(_me_response(user, scopes))
 
 
+@router.get("/partner-status")
+@inject
+async def partner_status(principal: PrincipalDep, service: ServiceDep) -> JSONResponse:
+    """Live console-core status/plan/feature flags for the caller's partner."""
+    try:
+        result = await service.get_partner_status(principal)
+    except AppError as exc:
+        return _to_http(exc)
+    return success_response(result)
+
+
 @router.post("/invite", status_code=201)
 @inject
 async def invite(payload: InviteRequest, principal: PrincipalDep, service: ServiceDep) -> JSONResponse:

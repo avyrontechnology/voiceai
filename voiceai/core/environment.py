@@ -168,6 +168,21 @@ class Environment(BaseModel):
     #: addressed as ``{PUBLIC_BASE_URL}/api/v1/oauth/callback``. Empty keeps
     #: provider-login dark (token-paste/DCR still work). Never logged raw.
     public_base_url: str = ""
+    #: Console-core gRPC host for talko login delegation (spec 0074).
+    #: Empty means talko login uses local MongoDB auth (legacy behavior).
+    #: ``CONSOLE_GRPC_HOST`` in the environment.
+    console_grpc_host: str = ""
+    #: Console-core gRPC port for talko login delegation.
+    #: ``CONSOLE_GRPC_PORT`` in the environment.
+    console_grpc_port: str = "50051"
+    #: API key for console-core gRPC interceptor authentication.
+    #: ``CONSOLE_GRPC_API_KEY`` in the environment.
+    console_grpc_api_key: str = "talko-key"
+    #: Enable centralized login via console-core gRPC (spec 0074).
+    #: When true, talko login delegates to console-core TalkoLogin RPC
+    #: instead of local MongoDB auth. Empty/false means local auth only.
+    #: ``TALKO_CENTRAL_LOGIN`` in the environment.
+    talko_central_login: bool = False
 
     #: Retention TTLs in seconds (spec 0073, GDPR Art. 5(1)(e) storage
     #: limitation): rows older than the TTL are soft-erased by the retention
