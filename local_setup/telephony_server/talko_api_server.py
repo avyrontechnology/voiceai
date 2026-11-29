@@ -37,10 +37,18 @@ Env:
 import logging
 import os
 
+import grpc
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
+
+# Lightweight reuse only: the generated stubs and the (pure-grpc, no heavy
+# deps) auth interceptor — never the main app's client/environment modules,
+# which would pull this deliberately thin trunk into the full dependency
+# graph it's built to avoid.
+from voiceai.grpc_client.auth_interceptor import TalkoApiKeyClientInterceptor
+from voiceai.pub import partner_telephony_pb2, partner_telephony_pb2_grpc
 
 logger = logging.getLogger("trunk.talko")
 
@@ -53,6 +61,23 @@ talko_api_base_url = os.getenv("TALKO_API_BASE_URL", "http://localhost:8003/talk
 talko_api_key = os.getenv("TALKO_API_KEY", "")
 talko_ai_did = os.getenv("TALKO_AI_DID", "")
 talko_partner_id = os.getenv("TALKO_PARTNER_ID", "")
+
+talko_grpc_host = os.getenv("TALKO_GRPC_HOST", "")
+talko_grpc_port = os.getenv("TALKO_GRPC_PORT", "50052")
+talko_grpc_api_key = os.getenv("TALKO_GRPC_API_KEY", "talko-key")
+
+_grpc_stub = None
+
+
+def _get_grpc_stub():
+    global _grpc_stub
+    if _grpc_stub is None:
+        address = f"{talko_grpc_host or 'localhost'}:{talko_grpc_port}"
+        channel = grpc.aio.insecure_channel(
+            address, interceptors=[TalkoApiKeyClientInterceptor(api_key=talko_grpc_api_key)]
+        )
+        _grpc_stub = partner_telephony_pb2_grpc.PartnerTelephonyServiceStub(channel)
+    return _grpc_stub
 
 
 class TalkoCallDetails(BaseModel):
@@ -110,29 +135,22 @@ async def make_call(call_details: TalkoCallDetails):
     if not did:
         raise HTTPException(status_code=400, detail="No dedicated DID: set caller_did or TALKO_AI_DID.")
 
-    body: dict = {
-        "entity_type": "Lead",
-        "to_number": call_details.recipient_phone_number,
-        "enable_ai_bridge": True,
-        "dedicated_did": did,
-        "context_data": {"voiceai_agent_id": call_details.agent_id},
-    }
-    if partner_id:
-        try:
-            body["partner_id"] = int(partner_id)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="partner_id must be numeric.")
-
+    request = partner_telephony_pb2.PlaceCallRequest(
+        talko_api_key=api_key,
+        to_number=call_details.recipient_phone_number,
+        dedicated_did=did,
+        voiceai_agent_id=call_details.agent_id,
+        **({"partner_id": partner_id} if partner_id else {}),
+    )
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post("{}/call".format(talko_api_base_url), headers=_headers(api_key), json=body)
-    except httpx.HTTPError as e:
-        logger.warning("talko-service unreachable (%s)", type(e).__name__)
+        response = await _get_grpc_stub().PlaceCall(request)
+    except grpc.aio.AioRpcError as e:
+        if e.code() == grpc.StatusCode.UNAUTHENTICATED:
+            logger.warning("talko-service rejected dial (invalid key)")
+            raise HTTPException(status_code=502, detail="talko-service rejected the request.") from e
+        logger.warning("talko-service unreachable (%s)", e.code())
         raise HTTPException(status_code=502, detail="talko-service unreachable.") from e
-    if resp.status_code >= 400:
-        logger.warning("talko-service rejected dial (HTTP %s)", resp.status_code)
-        raise HTTPException(status_code=502, detail="talko-service rejected the request.")
-    return {"status": "initiated", "talko_response": resp.json()}
+    return {"status": "initiated", "talko_response": {"call_id": response.call_id, "message": response.message}}
 
 
 @app.post(

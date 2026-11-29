@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package partner_telephony;
+
+// gRPC replacement for the REST endpoints voiceai's trunk/engine used to
+// call directly on talko-service: POST /call, GET /dids/list-dids,
+// GET /dids/list-ai-agent-dids. Auth is a shared service-to-service API key
+// (metadata, like console-core's gRPC) plus the caller's own Talko partner
+// API key carried as a request field (same key REST took as the API-KEY
+// header) — talko_api_key authenticates WHICH partner, the metadata key
+// authenticates that the caller is a trusted service at all.
+service PartnerTelephonyService {
+    rpc PlaceCall (PlaceCallRequest) returns (PlaceCallResponse);
+    rpc ListDids (ListDidsRequest) returns (ListDidsResponse);
+    rpc ListAiAgentDids (ListAiAgentDidsRequest) returns (ListAiAgentDidsResponse);
+}
+
+message PlaceCallRequest {
+    string talko_api_key = 1;     // Partner API key (required).
+    string to_number = 2;         // Customer number to dial.
+    string dedicated_did = 3;     // Caller ID / dedicated DID.
+    string voiceai_agent_id = 4;  // Stashed into context_data for the AI bridge.
+    optional string partner_id = 5; // Override; otherwise resolved from talko_api_key.
+}
+
+message PlaceCallResponse {
+    string call_id = 1;
+    string message = 2;
+}
+
+message ListDidsRequest {
+    string talko_api_key = 1;
+    int32 limit = 2;
+}
+
+message DidItem {
+    string did_number = 1;
+    string status = 2;
+    string partner_id = 3;
+}
+
+message ListDidsResponse {
+    string message = 1;
+    repeated DidItem dids = 2;
+}
+
+message ListAiAgentDidsRequest {
+    string partner_id = 1;
+}
+
+message ListAiAgentDidsResponse {
+    string message = 1;
+    repeated DidItem dids = 2;
+}

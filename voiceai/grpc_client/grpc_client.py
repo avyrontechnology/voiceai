@@ -29,10 +29,21 @@ class TalkoGRPCClient:
     MAX_RETRIES = 3
     RETRY_DELAY = 2
 
-    def __init__(self, server_address: str | None = None):
+    def __init__(
+        self,
+        server_address: str | None = None,
+        *,
+        host: str | None = None,
+        port: str | None = None,
+        api_key: str | None = None,
+    ):
+        """Defaults to console-core; pass host/port/api_key to point at a
+        different gRPC server (e.g. talko's own PartnerTelephonyService)."""
         env = get_environment()
-        self.server_address = server_address or f"{env.console_grpc_host or 'localhost'}:{env.console_grpc_port or '50051'}"
-        self.api_key = env.console_grpc_api_key or "talko-key"
+        resolved_host = host or env.console_grpc_host or "localhost"
+        resolved_port = port or env.console_grpc_port or "50051"
+        self.server_address = server_address or f"{resolved_host}:{resolved_port}"
+        self.api_key = api_key or env.console_grpc_api_key or "talko-key"
         self.channel = self.create_channel(self.server_address)
 
     def create_channel(self, server_address: str):

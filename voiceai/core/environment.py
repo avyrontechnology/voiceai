@@ -183,6 +183,16 @@ class Environment(BaseModel):
     #: instead of local MongoDB auth. Empty/false means local auth only.
     #: ``TALKO_CENTRAL_LOGIN`` in the environment.
     talko_central_login: bool = False
+    #: talko's gRPC server (PlaceCall/ListDids/ListAiAgentDids) — the opposite
+    #: direction from console_grpc_host above. Empty host disables this client.
+    #: ``TALKO_GRPC_HOST`` in the environment.
+    talko_grpc_host: str = ""
+    #: ``TALKO_GRPC_PORT`` in the environment.
+    talko_grpc_port: str = "50052"
+    #: Shared key talko's ApiKeyServerInterceptor requires (distinct from each
+    #: partner's own talko_api_key, which identifies WHICH partner).
+    #: ``TALKO_GRPC_API_KEY`` in the environment.
+    talko_grpc_api_key: str = "talko-key"
 
     #: Retention TTLs in seconds (spec 0073, GDPR Art. 5(1)(e) storage
     #: limitation): rows older than the TTL are soft-erased by the retention

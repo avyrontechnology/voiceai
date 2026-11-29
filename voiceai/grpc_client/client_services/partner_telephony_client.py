@@ -1,0 +1,94 @@
+"""gRPC client for talko's PartnerTelephonyService.
+
+Opposite direction from auth_service_client.py: talko is the server here,
+replacing the REST calls voiceai's trunk/engine used to make directly
+against talko-service (POST /call, GET /dids/list-dids,
+GET /dids/list-ai-agent-dids).
+"""
+
+from __future__ import annotations
+
+import grpc
+from grpc.aio import AioRpcError
+
+from voiceai.core.environment import get_environment
+from voiceai.grpc_client.grpc_client import TalkoGRPCClient
+from voiceai.common.logger import get_logger
+from voiceai.pub import partner_telephony_pb2, partner_telephony_pb2_grpc
+
+logger = get_logger("talko_telephony_client")
+
+
+class TalkoPartnerTelephonyClient(TalkoGRPCClient):
+    def __init__(self, server_address: str | None = None):
+        env = get_environment()
+        super().__init__(
+            server_address,
+            host=env.talko_grpc_host,
+            port=env.talko_grpc_port,
+            api_key=env.talko_grpc_api_key,
+        )
+        self.stub = partner_telephony_pb2_grpc.PartnerTelephonyServiceStub(self.channel)
+
+    @TalkoGRPCClient.call_with_retry
+    async def place_call(
+        self,
+        *,
+        talko_api_key: str = "",
+        to_number: str,
+        dedicated_did: str,
+        voiceai_agent_id: str = "",
+        partner_id: str | None = None,
+    ) -> dict | None:
+        logger.info(f"Sending PlaceCall request to_number={to_number}")
+        request = partner_telephony_pb2.PlaceCallRequest(
+            talko_api_key=talko_api_key,
+            to_number=to_number,
+            dedicated_did=dedicated_did,
+            voiceai_agent_id=voiceai_agent_id,
+            **({"partner_id": partner_id} if partner_id else {}),
+        )
+        try:
+            response = await self.stub.PlaceCall(request)
+            return {"call_id": response.call_id, "message": response.message}
+        except AioRpcError as exc:
+            logger.error(f"Error during PlaceCall call: {exc}")
+            if exc.code() == grpc.StatusCode.UNAUTHENTICATED:
+                return None
+            raise
+
+    @TalkoGRPCClient.call_with_retry
+    async def list_dids(self, *, talko_api_key: str, limit: int = 200) -> list[dict] | None:
+        logger.info("Sending ListDids request")
+        request = partner_telephony_pb2.ListDidsRequest(talko_api_key=talko_api_key, limit=limit)
+        try:
+            response = await self.stub.ListDids(request)
+            return [
+                {"did_number": d.did_number, "status": d.status, "partner_id": d.partner_id}
+                for d in response.dids
+            ]
+        except AioRpcError as exc:
+            logger.error(f"Error during ListDids call: {exc}")
+            if exc.code() == grpc.StatusCode.UNAUTHENTICATED:
+                return None
+            raise
+
+    @TalkoGRPCClient.call_with_retry
+    async def list_ai_agent_dids(self, partner_id: str) -> list[dict]:
+        logger.info(f"Sending ListAiAgentDids request partner_id={partner_id}")
+        request = partner_telephony_pb2.ListAiAgentDidsRequest(partner_id=partner_id)
+        response = await self.stub.ListAiAgentDids(request)
+        return [
+            {"did_number": d.did_number, "status": d.status, "partner_id": d.partner_id}
+            for d in response.dids
+        ]
+
+
+_talko_partner_telephony_client: TalkoPartnerTelephonyClient | None = None
+
+
+def get_talko_partner_telephony_client() -> TalkoPartnerTelephonyClient:
+    global _talko_partner_telephony_client
+    if _talko_partner_telephony_client is None:
+        _talko_partner_telephony_client = TalkoPartnerTelephonyClient()
+    return _talko_partner_telephony_client

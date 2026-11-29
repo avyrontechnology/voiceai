@@ -10,6 +10,7 @@ because starlette's TestClient is version-sensitive.
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -29,7 +30,7 @@ class FakeResponse:
 
 
 class FakeAsyncClient:
-    """Drop-in for httpx.AsyncClient recording requests."""
+    """Drop-in for httpx.AsyncClient recording requests (hangup/health still use httpx)."""
 
     posted = []
     gotten = []
@@ -57,6 +58,20 @@ class FakeAsyncClient:
         return FakeAsyncClient.next_get or FakeResponse(200, {"status": "healthy"})
 
 
+class FakeGrpcStub:
+    """Drop-in for PartnerTelephonyServiceStub recording PlaceCall requests."""
+
+    def __init__(self):
+        self.place_call_requests = []
+        self.raise_on_place_call = None
+
+    async def PlaceCall(self, request):
+        if self.raise_on_place_call:
+            raise self.raise_on_place_call
+        self.place_call_requests.append(request)
+        return SimpleNamespace(call_id="call-123", message="ok")
+
+
 def load_server(monkeypatch, env):
     for key in ("TALKO_API_BASE_URL", "TALKO_API_KEY", "TALKO_AI_DID", "TALKO_PARTNER_ID"):
         monkeypatch.delenv(key, raising=False)
@@ -73,12 +88,23 @@ def load_server(monkeypatch, env):
     module.talko_api_key = env.get("TALKO_API_KEY", "")
     module.talko_ai_did = env.get("TALKO_AI_DID", "")
     module.talko_partner_id = env.get("TALKO_PARTNER_ID", "")
-    return module
+    # PlaceCall went gRPC (spec: REST->gRPC migration) — pin the lazy
+    # singleton to a fake stub instead of reaching a real talko-service.
+    fake_stub = FakeGrpcStub()
+    module._grpc_stub = fake_stub
+    return module, fake_stub
 
 
 async def make_client(monkeypatch, env):
-    module = load_server(monkeypatch, env)
+    """Back-compat for callers that don't need the fake gRPC stub (e.g. hangup tests)."""
+    module, _fake_stub = load_server(monkeypatch, env)
     return AsyncClient(transport=ASGITransport(app=module.app), base_url="http://test")
+
+
+async def make_client_with_stub(monkeypatch, env):
+    module, fake_stub = load_server(monkeypatch, env)
+    client = AsyncClient(transport=ASGITransport(app=module.app), base_url="http://test")
+    return client, fake_stub
 
 
 @pytest.fixture
@@ -101,30 +127,28 @@ def _reset_fake():
 
 
 async def test_call_builds_ai_bridge_body(monkeypatch, std_env):
-    api = await make_client(monkeypatch, std_env)
+    api, fake_stub = await make_client_with_stub(monkeypatch, std_env)
     resp = await api.post("/talko/call", json={"agent_id": "agent_1", "recipient_phone_number": "919812345678"})
     assert resp.status_code == 200, resp.text
-    assert len(FakeAsyncClient.posted) == 1
-    call = FakeAsyncClient.posted[0]
-    assert call["url"] == "http://talko:8003/talko-service/v1/call"
-    assert call["headers"]["API-KEY"] == "tkp_live_test"
-    body = call["json"]
-    assert body["enable_ai_bridge"] is True
-    assert body["dedicated_did"] == "918045678901"
-    assert body["to_number"] == "919812345678"
-    assert body["partner_id"] == 2
-    assert body["context_data"] == {"voiceai_agent_id": "agent_1"}
+    assert len(fake_stub.place_call_requests) == 1
+    request = fake_stub.place_call_requests[0]
+    assert request.talko_api_key == "tkp_live_test"
+    assert request.dedicated_did == "918045678901"
+    assert request.to_number == "919812345678"
+    # partner_id is a string end to end post-UUID-migration — no more int() cast.
+    assert request.partner_id == "2"
+    assert request.voiceai_agent_id == "agent_1"
     await api.aclose()
 
 
 async def test_call_uses_per_request_key_over_env(monkeypatch, std_env):
-    api = await make_client(monkeypatch, std_env)
+    api, fake_stub = await make_client_with_stub(monkeypatch, std_env)
     resp = await api.post(
         "/talko/call",
         json={"agent_id": "a", "recipient_phone_number": "91", "talko_api_key": "tkp_live_ui"},
     )
     assert resp.status_code == 200, resp.text
-    assert FakeAsyncClient.posted[-1]["headers"]["API-KEY"] == "tkp_live_ui"
+    assert fake_stub.place_call_requests[-1].talko_api_key == "tkp_live_ui"
     await api.aclose()
 
 
@@ -143,16 +167,24 @@ async def test_call_missing_did_rejected(monkeypatch):
 
 
 async def test_call_talko_error_maps_to_502(monkeypatch, std_env):
-    FakeAsyncClient.next_post = FakeResponse(500, text="boom")
-    api = await make_client(monkeypatch, std_env)
+    import grpc
+
+    api, fake_stub = await make_client_with_stub(monkeypatch, std_env)
+    fake_stub.raise_on_place_call = grpc.aio.AioRpcError(
+        grpc.StatusCode.UNAUTHENTICATED, grpc.aio.Metadata(), grpc.aio.Metadata(), details="Invalid API key"
+    )
     resp = await api.post("/talko/call", json={"agent_id": "a", "recipient_phone_number": "91"})
     assert resp.status_code == 502
     await api.aclose()
 
 
 async def test_call_unreachable_maps_to_502(monkeypatch, std_env):
-    FakeAsyncClient.raise_on_post = httpx.ConnectError("down")
-    api = await make_client(monkeypatch, std_env)
+    import grpc
+
+    api, fake_stub = await make_client_with_stub(monkeypatch, std_env)
+    fake_stub.raise_on_place_call = grpc.aio.AioRpcError(
+        grpc.StatusCode.UNAVAILABLE, grpc.aio.Metadata(), grpc.aio.Metadata(), details="down"
+    )
     resp = await api.post("/talko/call", json={"agent_id": "a", "recipient_phone_number": "91"})
     assert resp.status_code == 502
     await api.aclose()

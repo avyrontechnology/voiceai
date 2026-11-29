@@ -287,21 +287,22 @@ async def fetch_partner_dids(
     talko_api_base_url: str,
     partner_id_hint: str | None = None,
 ) -> PartnerPreview:
-    """Validate a partner key and fetch its DIDs from talko-service (spec 0009).
+    """Validate a partner key and fetch its DIDs from talko's gRPC server (spec 0009, migrated off REST).
 
-    Side-effect free: a bounded GET against the permission-checked
-    `list-dids` endpoint, which returns only the key's own partner scope,
-    plus — when a partner hint is known — the public `list-ai-agent-dids`
-    endpoint. AI-agent DIDs (agent_bot_id=0, e.g. 917965263087 for partner 2)
-    live ONLY in the latter; without this fallback preview/connect shows
-    "No DIDs fetched yet" even though Talko has the DID.
-    Nothing is persisted here; the service decides what to store.
+    Side-effect free: a bounded ListDids call, which returns only the key's
+    own partner scope, plus — when a partner hint is known — the
+    partner-scoped ListAiAgentDids call. AI-agent DIDs (agent_bot_id=0, e.g.
+    917965263087 for partner 2) live ONLY in the latter; without this
+    fallback preview/connect shows "No DIDs fetched yet" even though Talko
+    has the DID. Nothing is persisted here; the service decides what to store.
 
     Args:
-        talko_api_key: The partner secret (used once as the API-KEY header;
+        talko_api_key: The partner secret (sent once as a request field;
             never logged — failures carry status codes, never the key).
-        talko_api_base_url: Service base URL (from `Environment`, never from
-            the request — callers must not steer outbound hosts).
+        talko_api_base_url: Unused — kept for interface/call-site stability
+            with stored per-partner-config records (same reason
+            dial_trunk_call accepts it without forwarding it). The gRPC
+            client resolves talko's address from Environment, not here.
         partner_id_hint: Explicit partner id (connect payload / refresh path).
             Authoritative when list-dids yields no partner_id.
 
@@ -310,72 +311,45 @@ async def fetch_partner_dids(
         digits-normalized DIDs, Mapped status first.
 
     Raises:
-        PlaceCallError: The key is rejected (upstream 401).
+        PlaceCallError: The key is rejected (upstream UNAUTHENTICATED).
         DependencyUnavailableError: Transport failure or unexpected upstream
-            status (retryable).
+            error (retryable).
     """
-    import httpx
-
     from voiceai.common.errors import DependencyUnavailableError
-    from voiceai.modules.voice import static_methods
-    from voiceai.modules.voice.constants import (
-        TALKO_AI_AGENT_DIDS_PATH,
-        TALKO_DIDS_PAGE_SIZE,
-        TALKO_DIDS_PATH,
-        TALKO_FETCH_TIMEOUT_S,
+    from voiceai.grpc_client.client_services.partner_telephony_client import (
+        get_talko_partner_telephony_client,
     )
+    from voiceai.modules.voice import static_methods
+    from voiceai.modules.voice.constants import TALKO_DIDS_PAGE_SIZE
     from voiceai.modules.voice.errors import PlaceCallError
 
-    url = f"{talko_api_base_url.rstrip('/')}{TALKO_DIDS_PATH}"
+    client = get_talko_partner_telephony_client()
     try:
-        async with httpx.AsyncClient(timeout=TALKO_FETCH_TIMEOUT_S) as client:
-            response = await client.get(
-                url,
-                params={"limit": TALKO_DIDS_PAGE_SIZE},
-                headers={"API-KEY": talko_api_key},
-            )
-            ai_items: list[dict] = []
-            # AI-agent pool fallback: needs explicit partner_id (endpoint is
-            # public + partner-scoped). Skip silently when unknown — the
-            # normal pool result below still stands on its own.
-            if partner_id_hint:
-                try:
-                    ai_url = f"{talko_api_base_url.rstrip('/')}{TALKO_AI_AGENT_DIDS_PATH}"
-                    ai_resp = await client.get(ai_url, params={"partner_id": partner_id_hint})
-                    if ai_resp.status_code < 400:
-                        ai_payload = ai_resp.json()
-                        ai_items = (ai_payload.get("data") or {}).get("dids") or []
-                except Exception:
-                    ai_items = []
-    except httpx.HTTPError as exc:
+        items = await client.list_dids(talko_api_key=talko_api_key, limit=TALKO_DIDS_PAGE_SIZE)
+    except Exception as exc:
         raise DependencyUnavailableError(
-            "Talko service unreachable during partner fetch.",
-            details={"endpoint": TALKO_DIDS_PATH},
+            "Talko gRPC server unreachable during partner fetch.",
+            details={"rpc": "ListDids"},
             cause=exc,
         ) from exc
-    if response.status_code == 401:
+    if items is None:
         raise PlaceCallError("Invalid Talko partner key.")
-    if response.status_code >= 400:
-        raise DependencyUnavailableError(
-            f"Talko service refused partner fetch: HTTP {response.status_code}.",
-            details={"endpoint": TALKO_DIDS_PATH, "upstream_status": response.status_code},
-        )
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise DependencyUnavailableError(
-            "Talko service returned a non-JSON partner fetch response.",
-            details={"endpoint": TALKO_DIDS_PATH},
-            cause=exc,
-        ) from exc
-    items = (payload.get("data") or {}).get("dids") or []
+
+    ai_items: list[dict] = []
+    # AI-agent pool fallback: needs explicit partner_id (RPC is partner-scoped,
+    # no key check). Skip silently when unknown — the normal pool result
+    # below still stands on its own.
+    if partner_id_hint:
+        try:
+            ai_items = await client.list_ai_agent_dids(partner_id_hint)
+        except Exception:
+            ai_items = []
+
     # Merge AI-agent DIDs (dedupe by digits later via normalized sort).
     if ai_items:
-        items = [*items, *[i for i in ai_items if isinstance(i, dict)]]
+        items = [*items, *ai_items]
     normalized: list[tuple[str, str]] = []
     for item in items:
-        if not isinstance(item, dict):
-            continue
         digits = static_methods.normalize_did_digits(item.get("did_number"))
         if digits:
             normalized.append((digits, str(item.get("status") or "")))
@@ -383,8 +357,8 @@ async def fetch_partner_dids(
     dids = [digits for digits, _ in normalized]
     partner_id: str | None = None
     for item in items:
-        candidate = item.get("partner_id") if isinstance(item, dict) else None
-        if candidate is not None:
+        candidate = item.get("partner_id")
+        if candidate:
             partner_id = str(candidate)
             break
     if partner_id is None and partner_id_hint and dids:

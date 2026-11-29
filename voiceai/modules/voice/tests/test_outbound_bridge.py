@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 import voiceai.modules.voice.adapters.outbound as bridge
 from voiceai.modules.voice.ports.outbound import OutboundDialPort
 
@@ -94,124 +96,66 @@ async def test_simulated_background_queues_and_retains(monkeypatch) -> None:
     await asyncio.wait_for(started.wait(), timeout=5)
 
 
+def _patch_telephony_client(monkeypatch, fake_client) -> None:
+    """fetch_partner_dids imports get_talko_partner_telephony_client lazily
+    (inline, each call) — patch it at its source module, not on `bridge`."""
+    import voiceai.grpc_client.client_services.partner_telephony_client as telephony_client_mod
+
+    monkeypatch.setattr(telephony_client_mod, "get_talko_partner_telephony_client", lambda: fake_client)
+
+
 async def test_fetch_partner_dids_maps_and_orders(monkeypatch) -> None:
     """Fetch normalizes digits, orders Mapped first, derives the partner id."""
     seen: dict[str, Any] = {}
 
-    class _FakeResponse:
-        status_code = 200
+    class _FakeTelephonyClient:
+        async def list_dids(self, *, talko_api_key: str, limit: int) -> list[dict]:
+            seen["talko_api_key"] = talko_api_key
+            return [
+                {"did_number": "+91 79802-12345", "status": "Available", "partner_id": "7"},
+                {"did_number": "917965263087", "status": "Mapped", "partner_id": "7"},
+                {"did_number": "n/a", "status": "Mapped", "partner_id": "7"},
+            ]
 
-        def json(self) -> Any:
-            return {
-                "data": {
-                    "dids": [
-                        {"did_number": "+91 79802-12345", "status": "Available", "partner_id": 7},
-                        {"did_number": "917965263087", "status": "Mapped", "partner_id": 7},
-                        {"did_number": "n/a", "status": "Mapped", "partner_id": 7},
-                    ]
-                }
-            }
-
-    class _FakeClient:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            pass
-
-        async def __aenter__(self) -> _FakeClient:
-            return self
-
-        async def __aexit__(self, *args: Any) -> bool:
-            return False
-
-        async def get(self, url: str, **kwargs: Any) -> _FakeResponse:
-            seen["url"] = url
-            seen["headers"] = kwargs.get("headers")
-            return _FakeResponse()
-
-    import httpx
-
-    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    _patch_telephony_client(monkeypatch, _FakeTelephonyClient())
     preview = await bridge.fetch_partner_dids(talko_api_key="tkp_live_x", talko_api_base_url="https://talko.test/v1/")
-    assert seen["url"] == "https://talko.test/v1/dids/list-dids"
-    assert seen["headers"] == {"API-KEY": "tkp_live_x"}
+    assert seen["talko_api_key"] == "tkp_live_x"
     assert preview["dids"] == ["917965263087", "917980212345"]
     assert preview["partner_id"] == "7"
 
 
 async def test_fetch_partner_dids_ai_agent_fallback_with_hint(monkeypatch) -> None:
-    """AI-agent DIDs (list-ai-agent-dids) merge when list-dids is empty (partner 2)."""
+    """AI-agent DIDs (ListAiAgentDids) merge when ListDids is empty (partner 2)."""
     calls: list[str] = []
 
-    class _ListDidsEmpty:
-        status_code = 200
+    class _FakeTelephonyClient:
+        async def list_dids(self, *, talko_api_key: str, limit: int) -> list[dict]:
+            calls.append("list_dids")
+            return []
 
-        def json(self) -> Any:
-            return {"data": {"dids": []}}
+        async def list_ai_agent_dids(self, partner_id: str) -> list[dict]:
+            calls.append("list_ai_agent_dids")
+            assert partner_id == "2"
+            return [{"did_number": "917965263087", "status": "Mapped", "partner_id": "2"}]
 
-    class _AiAgentOne:
-        status_code = 200
-
-        def json(self) -> Any:
-            return {
-                "data": {
-                    "dids": [
-                        {"did_number": "917965263087", "status": "Mapped", "agent_bot_id": 0},
-                    ]
-                }
-            }
-
-    class _FakeClient:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            pass
-
-        async def __aenter__(self) -> _FakeClient:
-            return self
-
-        async def __aexit__(self, *args: Any) -> bool:
-            return False
-
-        async def get(self, url: str, **kwargs: Any) -> Any:
-            calls.append(url)
-            if url.endswith("/dids/list-ai-agent-dids"):
-                assert kwargs.get("params") == {"partner_id": "2"}
-                return _AiAgentOne()
-            return _ListDidsEmpty()
-
-    import httpx
-
-    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    _patch_telephony_client(monkeypatch, _FakeTelephonyClient())
     preview = await bridge.fetch_partner_dids(
         talko_api_key="tkp_live_x", talko_api_base_url="https://talko.test/v1/", partner_id_hint="2"
     )
     assert preview["dids"] == ["917965263087"]
     assert preview["partner_id"] == "2"
-    assert any(u.endswith("/dids/list-ai-agent-dids") for u in calls)
+    assert "list_ai_agent_dids" in calls
 
 
 async def test_fetch_partner_dids_bad_key_is_client_error(monkeypatch) -> None:
-    """Upstream 401 becomes a client-safe invalid-key error (no key echo)."""
+    """An invalid partner key (server UNAUTHENTICATED, client returns None) becomes a client-safe error."""
     from voiceai.modules.voice.errors import PlaceCallError
 
-    class _FakeResponse:
-        status_code = 401
-        text = "Invalid API Key"
+    class _FakeTelephonyClient:
+        async def list_dids(self, *, talko_api_key: str, limit: int) -> list[dict] | None:
+            return None
 
-    class _FakeClient:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            pass
-
-        async def __aenter__(self) -> _FakeClient:
-            return self
-
-        async def __aexit__(self, *args: Any) -> bool:
-            return False
-
-        async def get(self, url: str, **kwargs: Any) -> _FakeResponse:
-            return _FakeResponse()
-
-    import httpx
-    import pytest
-
-    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    _patch_telephony_client(monkeypatch, _FakeTelephonyClient())
     with pytest.raises(PlaceCallError) as exc_info:
         await bridge.fetch_partner_dids(talko_api_key="bad", talko_api_base_url="https://talko.test/v1")
     assert "bad" not in str(exc_info.value)
@@ -219,25 +163,13 @@ async def test_fetch_partner_dids_bad_key_is_client_error(monkeypatch) -> None:
 
 async def test_fetch_partner_dids_transport_is_dependency_error(monkeypatch) -> None:
     """Transport failures surface retryable dependency errors."""
-    import httpx
-    import pytest
-
     from voiceai.common.errors import DependencyUnavailableError
 
-    class _FakeClient:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            pass
+    class _FakeTelephonyClient:
+        async def list_dids(self, *, talko_api_key: str, limit: int) -> list[dict]:
+            raise RuntimeError("down")
 
-        async def __aenter__(self) -> _FakeClient:
-            return self
-
-        async def __aexit__(self, *args: Any) -> bool:
-            return False
-
-        async def get(self, url: str, **kwargs: Any) -> Any:
-            raise httpx.ConnectError("down")
-
-    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    _patch_telephony_client(monkeypatch, _FakeTelephonyClient())
     with pytest.raises(DependencyUnavailableError):
         await bridge.fetch_partner_dids(talko_api_key="k", talko_api_base_url="https://talko.test/v1")
 
