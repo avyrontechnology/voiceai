@@ -6,10 +6,13 @@ console-core with retry logic and optional TLS.
 
 from __future__ import annotations
 
+import asyncio
+
 import grpc
 from grpc.aio import AioRpcError
 
-from voiceai.core.environment import Environment as TalkoENV
+from voiceai.core.environment import get_environment
+from voiceai.grpc_client.auth_interceptor import TalkoApiKeyClientInterceptor
 from voiceai.grpc_client.console_ids import console_id_str
 
 logger = None  # Will be set by module init
@@ -27,19 +30,18 @@ class TalkoGRPCClient:
     RETRY_DELAY = 2
 
     def __init__(self, server_address: str | None = None):
-        from voiceai.core.environment import TalkoENV
-
-        env = TalkoENV()
+        env = get_environment()
         self.server_address = server_address or f"{env.console_grpc_host or 'localhost'}:{env.console_grpc_port or '50051'}"
+        self.api_key = env.console_grpc_api_key or "talko-key"
         self.channel = self.create_channel(self.server_address)
 
     def create_channel(self, server_address: str):
-        """Create an insecure gRPC channel to the given address."""
-        import logging
-
+        """Create an insecure gRPC channel to the given address, with the
+        shared API key attached to every call via an auth interceptor."""
         logger = get_logger("grpc_client")
         logger.info(f"Creating an insecure gRPC channel to: {server_address}")
-        return grpc.aio.insecure_channel(server_address)
+        auth_interceptor = TalkoApiKeyClientInterceptor(api_key=self.api_key)
+        return grpc.aio.insecure_channel(server_address, interceptors=[auth_interceptor])
 
     async def close_channel(self):
         """Close the gRPC channel."""
