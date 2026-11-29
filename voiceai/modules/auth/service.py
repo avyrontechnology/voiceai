@@ -28,7 +28,7 @@ from voiceai.modules.auth.errors import ForbiddenError, InvalidCredentialsError
 from voiceai.modules.auth.exceptions import ensure_authenticated, ensure_permitted
 from voiceai.modules.auth.models.principal import Principal
 from voiceai.modules.auth.models.revoked import RevokedToken
-from voiceai.modules.auth.models.user import User
+from voiceai.modules.auth.models.user import User, UserRole
 from voiceai.modules.auth.ports import AuthStorePort, LoginLimiter, TokenService
 from voiceai.modules.auth.repos.mongo_user_repo import MongoUserRepo
 from voiceai.modules.auth.service_admin import AuthAdminMixin
@@ -230,6 +230,7 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                 )
                 if profile is not None:
                     # TalkoLogin succeeded - create or update user locally
+                    role = self._console_hierarchy_to_role(profile.get("role_hierarchy"))
                     user = await self._users.get_by_email(email)
                     if user is None:
                         # Create new user from profile
@@ -238,7 +239,7 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                             email=profile.get("email", email),
                             name=profile.get("name", email.split("@")[0]),
                             password_hash="",  # No local password - auth via console-core
-                            role=profile.get("role", "member"),
+                            role=role,
                             partner_id=profile.get("partner_id"),
                             is_active=profile.get("is_active", True),
                         )
@@ -250,6 +251,9 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                             await self._users.update_version(user)
                         if user.disabled != (not profile.get("is_active", True)):
                             user.disabled = not profile.get("is_active", True)
+                            await self._users.update_version(user)
+                        if user.role != role:
+                            user.role = role
                             await self._users.update_version(user)
                     
                     legacy = await self._new_session(
@@ -501,6 +505,27 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
         details = await client.get_partner_details(user.partner_id)
         meta = await client.get_partner_meta_data(user.partner_id)
         return {"partner_id": user.partner_id, "details": details, "meta": meta}
+
+    @staticmethod
+    def _console_hierarchy_to_role(hierarchy: int | None) -> UserRole:
+        """Map console-core's role_hierarchy (0 = most senior) to an Otoba role.
+
+        Console-core's hierarchy is an open-ended integer scale shared across
+        every partner's custom roles; Otoba only has four fixed tiers, so this
+        is a judgment call, not a precise mapping — superadmin (0) becomes
+        owner, everything else degrades by rough seniority.
+        """
+        try:
+            h = int(hierarchy)
+        except (TypeError, ValueError):
+            return "member"
+        if h <= 0:
+            return "owner"
+        if h <= 2:
+            return "admin"
+        if h <= 5:
+            return "member"
+        return "viewer"
 
     async def redeem_ticket(self, ticket: str | None) -> Principal | None:
         """Swap a single-use ws ticket for its principal (or `None`).
