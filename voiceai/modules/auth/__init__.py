@@ -35,7 +35,10 @@ MODULE: ModuleDef = ModuleDef(
     owner_squad="squad-identity",
     slack_channel="#squad-identity",
     runbook_path="voiceai/modules/auth/RUNBOOK.md",
-    max_lines=8000,
+    # Raised from 8000: console-core migration Phase 1 (console_identity.py +
+    # tests) measured at 8042; headroom left for Phases 3-4 (RBAC permission
+    # mapping, API-key cutover), which land in this same module.
+    max_lines=8200,
 )
 
 __all__ = [

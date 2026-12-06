@@ -30,34 +30,34 @@ class TalkoAuthServiceClient(TalkoGRPCClient):
         super().__init__(server_address=server_address)
         self.stub = auth_pb2_grpc.AuthServiceStub(self.channel)
 
-    @TalkoGRPCClient.call_with_retry
     async def validate_token(self, token: str, correlation_id: str = "12345") -> dict | None:
         """Validate a bearer token via console-core gRPC.
 
-        Returns the decoded user payload dict, or None if the token is
-        missing/invalid/inactive.
+        Returns the decoded user payload dict, or None for a bad/expired
+        token — console-core's ValidateToken returns ``is_active=False`` as
+        a normal response for that (confirmed against its rpc.py: only an
+        empty token string raises, and a real server crash raises too), so
+        there is no legitimate business-rejection case to special-case
+        here. Deliberately no retry/swallow (unlike other methods on this
+        client): any AioRpcError is a genuine transport/server failure and
+        must propagate so a console-core outage 500s instead of silently
+        resolving the caller as anonymous.
         """
         logger.info(f"Sending ValidateToken request for token: {token} correlation_id: {correlation_id}")
 
         mcontext = auth_pb2.MContext(correlation_id=correlation_id)
         mbody = auth_pb2.MBody(token=token)
         request = auth_pb2.ValidateTokenRequest(mcontext=mcontext, mbody=mbody)
-        try:
-            response = await self.stub.ValidateToken(request)
-            logger.info(f"Received response for user: {response.is_active}")
-            if not response.is_active:
-                return None
-            return {
-                "is_active": response.is_active,
-                "user_session_id": response.session_id,
-                "user_id": response.user_id,
-                "partner_id": response.partner_id,
-            }
-        except AioRpcError as exc:
-            logger.error(f"gRPC error during ValidateToken: {exc}")
-            if exc.code() == grpc.StatusCode.UNAVAILABLE:
-                return TalkoInternalServerErrorResponse(detail="Authentication service unavailable")
-            raise
+        response = await self.stub.ValidateToken(request)
+        logger.info(f"Received response for user: {response.is_active}")
+        if not response.is_active:
+            return None
+        return {
+            "is_active": response.is_active,
+            "user_session_id": response.session_id,
+            "user_id": response.user_id,
+            "partner_id": response.partner_id,
+        }
 
     @TalkoGRPCClient.call_with_retry
     async def talko_login(self, credential: str, password: str) -> dict | None:

@@ -192,6 +192,33 @@ def _build_tenant_resolver(auth_service: Any) -> Any:
     return auth_service.resolve_request_identity
 
 
+def _build_console_identity_resolver(redis_cache: Any) -> Any:
+    """Expose console-delegated credential -> (context, principal) resolution.
+
+    Phase 1 of the console-core auth/RBAC/wallet migration: a drop-in
+    alternative to ``_build_tenant_resolver`` (same call signature, same
+    ``(context, principal)`` contract), selected by ``CONSOLE_AUTH_ENABLED``
+    at app-build time (``create_app`` picks one middleware or the other,
+    never both). Reuses the same lazily-imported module singleton the
+    existing ``TALKO_CENTRAL_LOGIN`` bridge already uses for console-core
+    gRPC, so there is exactly one client instance regardless of which
+    identity path is active.
+
+    Args:
+        redis_cache: The shared TTL-cache client (``None`` disables
+            caching, not the resolver itself — ValidateToken is just
+            called on every request instead of only on a cache miss).
+
+    Returns:
+        A ``ConsolePrincipalResolver`` bound ``resolve_request_identity``.
+    """
+    from voiceai.modules.auth.adapters.console_grpc import get_talko_auth_service_client
+    from voiceai.modules.auth.console_identity import ConsolePrincipalResolver
+
+    resolver = ConsolePrincipalResolver(get_talko_auth_service_client(), redis_cache)
+    return resolver.resolve_request_identity
+
+
 def _build_health_repository(cache_client: Any, db_client: Any) -> Any:
     """Build the health probes over the clients the app actually uses (spec 0053).
 
@@ -1272,6 +1299,10 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     # Tenancy (spec 0020, M1b): the middleware resolves callers through this, never
     # by importing a module — the container is the single composition point.
     tenant_resolver = providers.Factory(_build_tenant_resolver, auth_service)
+    # Console-delegated alternative (Phase 1 of the console-core migration):
+    # create_app selects this instead of tenant_resolver when
+    # CONSOLE_AUTH_ENABLED is true.
+    console_identity_resolver = providers.Factory(_build_console_identity_resolver, redis_cache)
 
     # Health Module: readiness probes the Redis the app uses — the cache client, the
     # same singleton the auth store holds (spec 0053). `redis_client` above is the

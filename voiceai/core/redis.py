@@ -19,9 +19,11 @@ __all__ = [
     "create_redis",
     "create_redis_cache",
     "get_cached_credential",
+    "get_cached_console_principal",
     "invalidate_credential_cache",
     "ping_redis",
     "set_cached_credential",
+    "set_cached_console_principal",
 ]
 
 #: Connect/read timeout for every redis call, in seconds. A hung cache must fail fast and let
@@ -35,6 +37,16 @@ CREDENTIAL_CACHE_KEY_PREFIX: Final[str] = "tools:credential:"
 #: TTL for cached credential envelopes, in seconds. Short enough that a rotated
 #: secret converges quickly; invalidation on refresh is the fast path.
 CREDENTIAL_CACHE_TTL_S: Final[int] = 300
+
+#: Redis key prefix for cached console-core ValidateToken results (console
+#: auth delegation, Phase 1): `auth:console_token:{token}` holds the
+#: serialized principal payload. Advisory only — a miss or outage falls
+#: through to the ValidateToken gRPC call, never to anonymous (that call
+#: itself is what fails closed; this cache only saves the round trip).
+CONSOLE_PRINCIPAL_CACHE_KEY_PREFIX: Final[str] = "auth:console_token:"
+#: TTL for cached ValidateToken results, in seconds. Matches makun-ai's
+#: middleware (same console-core, same staleness tolerance).
+CONSOLE_PRINCIPAL_CACHE_TTL_S: Final[int] = 300
 
 _LOGGER_MODULE: Final[str] = "core.redis"
 _LOG_PING_FAILED: Final[str] = "redis ping failed (%s)"
@@ -223,6 +235,70 @@ async def set_cached_credential(
     try:
         return bool(await client.set(_credential_key(credential_id), encrypted_data, ex=ttl_s))
     except Exception as exc:  # advisory cache: the store write above stands
+        get_logger(_LOGGER_MODULE).warning(_LOG_CREDENTIAL_CACHE_FAILED, type(exc).__name__)
+        return False
+
+
+def _console_token_key(token: str) -> str:
+    """Return the redis key holding one bearer token's cached ValidateToken result.
+
+    Args:
+        token: The raw bearer secret (never logged elsewhere; only used here
+            as a cache-key input, same handling as the credential cache).
+
+    Returns:
+        The namespaced cache key.
+    """
+    return f"{CONSOLE_PRINCIPAL_CACHE_KEY_PREFIX}{token}"
+
+
+async def get_cached_console_principal(client: CredentialCacheClient | None, token: str) -> str | None:
+    """Return the cached ValidateToken result for `token`, or `None` on miss/unconfigured/outage.
+
+    Advisory: a miss or an outage degrades to the ValidateToken gRPC call the
+    caller performs next — that call is what fails closed (AGENTS.md pattern
+    note), this cache is purely a round-trip saver.
+
+    Args:
+        client: The cache client, or `None` when redis is not configured.
+        token: The raw bearer secret.
+
+    Returns:
+        The cached serialized payload, or `None` when nothing is cached, no
+        client is configured, or redis failed (logged, never raised).
+    """
+    if client is None:
+        return None
+    try:
+        return await client.get(_console_token_key(token))
+    except Exception as exc:  # advisory cache: outage degrades to the gRPC call below
+        get_logger(_LOGGER_MODULE).warning(_LOG_CREDENTIAL_CACHE_FAILED, type(exc).__name__)
+        return None
+
+
+async def set_cached_console_principal(
+    client: CredentialCacheClient | None,
+    token: str,
+    payload: str,
+    *,
+    ttl_s: int = CONSOLE_PRINCIPAL_CACHE_TTL_S,
+) -> bool:
+    """Cache one ValidateToken result with a TTL; never raises.
+
+    Args:
+        client: The cache client, or `None` when redis is not configured.
+        token: The raw bearer secret.
+        payload: The serialized principal payload to cache.
+        ttl_s: TTL in seconds.
+
+    Returns:
+        `True` only when the payload was stored.
+    """
+    if client is None or not payload:
+        return False
+    try:
+        return bool(await client.set(_console_token_key(token), payload, ex=ttl_s))
+    except Exception as exc:  # advisory cache: the resolved identity still stands
         get_logger(_LOGGER_MODULE).warning(_LOG_CREDENTIAL_CACHE_FAILED, type(exc).__name__)
         return False
 

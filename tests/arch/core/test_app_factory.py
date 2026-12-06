@@ -339,6 +339,58 @@ class TestRetentionKillSwitch:
         assert calls == ["cycle"]
 
 
+class TestConsoleAuthSelection:
+    """Phase 1 of the console-core migration (.claude/plans/merry-dancing-giraffe.md):
+    `CONSOLE_AUTH_ENABLED` swaps the identity middleware wholesale, never both at once.
+    """
+
+    async def test_default_never_calls_console_identity_resolver(
+        self,
+        arch_environment: Environment,
+        dummy_module: ModuleDef,
+        client_factory: Callable[..., AsyncClient],
+    ) -> None:
+        """Default (false): TenantMiddleware handles the request, ConsoleAuthMiddleware's
+        resolver is never even reached."""
+        built = create_app(env=arch_environment, modules=[dummy_module])
+        calls: list[str] = []
+
+        async def _fake_resolver(*_args: object) -> tuple[None, None]:
+            calls.append("called")
+            return None, None
+
+        built.state.container.console_identity_resolver.override(providers.Object(_fake_resolver))
+
+        async with client_factory(built) as client:
+            response = await client.get("/api/v1/dummy")
+
+        assert response.status_code == 200
+        assert calls == []
+
+    async def test_enabled_routes_identity_through_console_resolver(
+        self,
+        arch_environment: Environment,
+        dummy_module: ModuleDef,
+        client_factory: Callable[..., AsyncClient],
+    ) -> None:
+        """True: ConsoleAuthMiddleware is the one wired in, so its resolver is called."""
+        env = arch_environment.model_copy(update={"console_auth_enabled": True})
+        built = create_app(env=env, modules=[dummy_module])
+        calls: list[str] = []
+
+        async def _fake_resolver(*_args: object) -> tuple[None, None]:
+            calls.append("called")
+            return None, None
+
+        built.state.container.console_identity_resolver.override(providers.Object(_fake_resolver))
+
+        async with client_factory(built) as client:
+            response = await client.get("/api/v1/dummy")
+
+        assert response.status_code == 200
+        assert calls == ["called"]
+
+
 def _record(sink: list[str]):
     async def run_cycle() -> dict[str, int]:
         sink.append("cycle")
