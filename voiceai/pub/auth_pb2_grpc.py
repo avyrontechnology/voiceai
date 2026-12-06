@@ -70,6 +70,16 @@ class AuthServiceStub(object):
                 request_serializer=auth__pb2.GetUserRoleRequest.SerializeToString,
                 response_deserializer=auth__pb2.GetUserRoleResponse.FromString,
                 _registered_method=True)
+        self.GetRolePermissions = channel.unary_unary(
+                '/auth.AuthService/GetRolePermissions',
+                request_serializer=auth__pb2.GetRolePermissionsRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetRolePermissionsResponse.FromString,
+                _registered_method=True)
+        self.GetServiceBoardUsersDetails = channel.unary_unary(
+                '/auth.AuthService/GetServiceBoardUsersDetails',
+                request_serializer=auth__pb2.GetUsersDetailsRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetServiceBoardUserDetailsResponse.FromString,
+                _registered_method=True)
         self.GetPartnerDetails = channel.unary_unary(
                 '/auth.AuthService/GetPartnerDetails',
                 request_serializer=auth__pb2.GetPartnerDetailsRequest.SerializeToString,
@@ -80,25 +90,70 @@ class AuthServiceStub(object):
                 request_serializer=auth__pb2.ListPartnersRequest.SerializeToString,
                 response_deserializer=auth__pb2.ListPartnersResponse.FromString,
                 _registered_method=True)
+        self.GetActiveUsersByPartnerId = channel.unary_unary(
+                '/auth.AuthService/GetActiveUsersByPartnerId',
+                request_serializer=auth__pb2.GetUserDetailsByPartnerIdRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetUserDetailsByPartnerIdResponse.FromString,
+                _registered_method=True)
+        self.GetUserParentDetails = channel.unary_unary(
+                '/auth.AuthService/GetUserParentDetails',
+                request_serializer=auth__pb2.GetUserParentDetailsRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetUserParentDetailsResponse.FromString,
+                _registered_method=True)
         self.GetPartnerMetaDataDetails = channel.unary_unary(
                 '/auth.AuthService/GetPartnerMetaDataDetails',
                 request_serializer=auth__pb2.GetPartnerMetaDataDetailsRequest.SerializeToString,
                 response_deserializer=auth__pb2.GetPartnerMetaDataDetailsResponse.FromString,
                 _registered_method=True)
-        self.GetPartnerServicesDetails = channel.unary_unary(
-                '/auth.AuthService/GetPartnerServicesDetails',
-                request_serializer=auth__pb2.GetPartnerServiceRequest.SerializeToString,
-                response_deserializer=auth__pb2.GetPartnerServiceDetailsResponse.FromString,
-                _registered_method=True)
-        self.GetServiceBoardUsersDetails = channel.unary_unary(
-                '/auth.AuthService/GetServiceBoardUsersDetails',
-                request_serializer=auth__pb2.GetUsersDetailsRequest.SerializeToString,
-                response_deserializer=auth__pb2.GetServiceBoardUserDetailsResponse.FromString,
+        self.GetWalletTransactionHistory = channel.unary_unary(
+                '/auth.AuthService/GetWalletTransactionHistory',
+                request_serializer=auth__pb2.GetWalletTransactionHistoryRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetWalletTransactionHistoryResponse.FromString,
                 _registered_method=True)
         self.GetPartnerApiKey = channel.unary_unary(
                 '/auth.AuthService/GetPartnerApiKey',
                 request_serializer=auth__pb2.GetPartnerApiKeyRequest.SerializeToString,
                 response_deserializer=auth__pb2.GetPartnerApiKeyResponse.FromString,
+                _registered_method=True)
+        self.GetUserParentHierarchy = channel.unary_unary(
+                '/auth.AuthService/GetUserParentHierarchy',
+                request_serializer=auth__pb2.GetUserParentHierarchyRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetUserParentHierarchyResponse.FromString,
+                _registered_method=True)
+        self.GetCountriesByIds = channel.unary_unary(
+                '/auth.AuthService/GetCountriesByIds',
+                request_serializer=auth__pb2.GetCountriesByIdsRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetCountriesByIdsResponse.FromString,
+                _registered_method=True)
+        self.GetStatesByIds = channel.unary_unary(
+                '/auth.AuthService/GetStatesByIds',
+                request_serializer=auth__pb2.GetStatesByIdsRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetStatesByIdsResponse.FromString,
+                _registered_method=True)
+        self.GetCitiesByIds = channel.unary_unary(
+                '/auth.AuthService/GetCitiesByIds',
+                request_serializer=auth__pb2.GetCitiesByIdsRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetCitiesByIdsResponse.FromString,
+                _registered_method=True)
+        self.GetCountriesByNames = channel.unary_unary(
+                '/auth.AuthService/GetCountriesByNames',
+                request_serializer=auth__pb2.GetCountriesByNamesRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetCountriesByNamesResponse.FromString,
+                _registered_method=True)
+        self.GetStatesByNames = channel.unary_unary(
+                '/auth.AuthService/GetStatesByNames',
+                request_serializer=auth__pb2.GetStatesByNamesRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetStatesByNamesResponse.FromString,
+                _registered_method=True)
+        self.GetCitiesByNames = channel.unary_unary(
+                '/auth.AuthService/GetCitiesByNames',
+                request_serializer=auth__pb2.GetCitiesByNamesRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetCitiesByNamesResponse.FromString,
+                _registered_method=True)
+        self.GetAllRoles = channel.unary_unary(
+                '/auth.AuthService/GetAllRoles',
+                request_serializer=auth__pb2.GetAllRolesRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetAllRolesResponse.FromString,
                 _registered_method=True)
 
 
@@ -114,7 +169,9 @@ class AuthServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def TalkoLogin(self, request, context):
-        """Centralized Talko login: console verifies credentials, returns profile.
+        """RPC for Talko login centralization: verify console credentials and
+        return the user profile Talko needs for its own session. Creates no
+        console session/token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -135,7 +192,7 @@ class AuthServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def GetUserDetails(self, request, context):
-        """add GRPC method to get CurrentUserDetails.
+        """RPC to get CurrentUserDetails.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -155,6 +212,20 @@ class AuthServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetRolePermissions(self, request, context):
+        """RPC to get the configured permission slugs granted to a specific role.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetServiceBoardUsersDetails(self, request, context):
+        """RPC to get service board user details
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetPartnerDetails(self, request, context):
         """RPC to get partner details.
         """
@@ -169,6 +240,20 @@ class AuthServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetActiveUsersByPartnerId(self, request, context):
+        """RPC to get all active users on basis of partner ID
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetUserParentDetails(self, request, context):
+        """RPC to get parent user details for a list of user IDs.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetPartnerMetaDataDetails(self, request, context):
         """RPC to get partner metadata details
         """
@@ -176,15 +261,8 @@ class AuthServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def GetPartnerServicesDetails(self, request, context):
-        """RPC to get partner enabled services
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetServiceBoardUsersDetails(self, request, context):
-        """RPC to get service board user details
+    def GetWalletTransactionHistory(self, request, context):
+        """RPC to get fetching wallet and transaction details
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -193,6 +271,56 @@ class AuthServiceServicer(object):
     def GetPartnerApiKey(self, request, context):
         """RPC to get Partner API KEY
         """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetUserParentHierarchy(self, request, context):
+        """RPC method to get User Parent Hierarchy
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetCountriesByIds(self, request, context):
+        """RPC method to fetch location data
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetStatesByIds(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetCitiesByIds(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetCountriesByNames(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetStatesByNames(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetCitiesByNames(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetAllRoles(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -235,6 +363,16 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     request_deserializer=auth__pb2.GetUserRoleRequest.FromString,
                     response_serializer=auth__pb2.GetUserRoleResponse.SerializeToString,
             ),
+            'GetRolePermissions': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetRolePermissions,
+                    request_deserializer=auth__pb2.GetRolePermissionsRequest.FromString,
+                    response_serializer=auth__pb2.GetRolePermissionsResponse.SerializeToString,
+            ),
+            'GetServiceBoardUsersDetails': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetServiceBoardUsersDetails,
+                    request_deserializer=auth__pb2.GetUsersDetailsRequest.FromString,
+                    response_serializer=auth__pb2.GetServiceBoardUserDetailsResponse.SerializeToString,
+            ),
             'GetPartnerDetails': grpc.unary_unary_rpc_method_handler(
                     servicer.GetPartnerDetails,
                     request_deserializer=auth__pb2.GetPartnerDetailsRequest.FromString,
@@ -245,25 +383,70 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     request_deserializer=auth__pb2.ListPartnersRequest.FromString,
                     response_serializer=auth__pb2.ListPartnersResponse.SerializeToString,
             ),
+            'GetActiveUsersByPartnerId': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetActiveUsersByPartnerId,
+                    request_deserializer=auth__pb2.GetUserDetailsByPartnerIdRequest.FromString,
+                    response_serializer=auth__pb2.GetUserDetailsByPartnerIdResponse.SerializeToString,
+            ),
+            'GetUserParentDetails': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetUserParentDetails,
+                    request_deserializer=auth__pb2.GetUserParentDetailsRequest.FromString,
+                    response_serializer=auth__pb2.GetUserParentDetailsResponse.SerializeToString,
+            ),
             'GetPartnerMetaDataDetails': grpc.unary_unary_rpc_method_handler(
                     servicer.GetPartnerMetaDataDetails,
                     request_deserializer=auth__pb2.GetPartnerMetaDataDetailsRequest.FromString,
                     response_serializer=auth__pb2.GetPartnerMetaDataDetailsResponse.SerializeToString,
             ),
-            'GetPartnerServicesDetails': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetPartnerServicesDetails,
-                    request_deserializer=auth__pb2.GetPartnerServiceRequest.FromString,
-                    response_serializer=auth__pb2.GetPartnerServiceDetailsResponse.SerializeToString,
-            ),
-            'GetServiceBoardUsersDetails': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetServiceBoardUsersDetails,
-                    request_deserializer=auth__pb2.GetUsersDetailsRequest.FromString,
-                    response_serializer=auth__pb2.GetServiceBoardUserDetailsResponse.SerializeToString,
+            'GetWalletTransactionHistory': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetWalletTransactionHistory,
+                    request_deserializer=auth__pb2.GetWalletTransactionHistoryRequest.FromString,
+                    response_serializer=auth__pb2.GetWalletTransactionHistoryResponse.SerializeToString,
             ),
             'GetPartnerApiKey': grpc.unary_unary_rpc_method_handler(
                     servicer.GetPartnerApiKey,
                     request_deserializer=auth__pb2.GetPartnerApiKeyRequest.FromString,
                     response_serializer=auth__pb2.GetPartnerApiKeyResponse.SerializeToString,
+            ),
+            'GetUserParentHierarchy': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetUserParentHierarchy,
+                    request_deserializer=auth__pb2.GetUserParentHierarchyRequest.FromString,
+                    response_serializer=auth__pb2.GetUserParentHierarchyResponse.SerializeToString,
+            ),
+            'GetCountriesByIds': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCountriesByIds,
+                    request_deserializer=auth__pb2.GetCountriesByIdsRequest.FromString,
+                    response_serializer=auth__pb2.GetCountriesByIdsResponse.SerializeToString,
+            ),
+            'GetStatesByIds': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetStatesByIds,
+                    request_deserializer=auth__pb2.GetStatesByIdsRequest.FromString,
+                    response_serializer=auth__pb2.GetStatesByIdsResponse.SerializeToString,
+            ),
+            'GetCitiesByIds': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCitiesByIds,
+                    request_deserializer=auth__pb2.GetCitiesByIdsRequest.FromString,
+                    response_serializer=auth__pb2.GetCitiesByIdsResponse.SerializeToString,
+            ),
+            'GetCountriesByNames': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCountriesByNames,
+                    request_deserializer=auth__pb2.GetCountriesByNamesRequest.FromString,
+                    response_serializer=auth__pb2.GetCountriesByNamesResponse.SerializeToString,
+            ),
+            'GetStatesByNames': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetStatesByNames,
+                    request_deserializer=auth__pb2.GetStatesByNamesRequest.FromString,
+                    response_serializer=auth__pb2.GetStatesByNamesResponse.SerializeToString,
+            ),
+            'GetCitiesByNames': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCitiesByNames,
+                    request_deserializer=auth__pb2.GetCitiesByNamesRequest.FromString,
+                    response_serializer=auth__pb2.GetCitiesByNamesResponse.SerializeToString,
+            ),
+            'GetAllRoles': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetAllRoles,
+                    request_deserializer=auth__pb2.GetAllRolesRequest.FromString,
+                    response_serializer=auth__pb2.GetAllRolesResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -467,6 +650,60 @@ class AuthService(object):
             _registered_method=True)
 
     @staticmethod
+    def GetRolePermissions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetRolePermissions',
+            auth__pb2.GetRolePermissionsRequest.SerializeToString,
+            auth__pb2.GetRolePermissionsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetServiceBoardUsersDetails(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetServiceBoardUsersDetails',
+            auth__pb2.GetUsersDetailsRequest.SerializeToString,
+            auth__pb2.GetServiceBoardUserDetailsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def GetPartnerDetails(request,
             target,
             options=(),
@@ -521,6 +758,60 @@ class AuthService(object):
             _registered_method=True)
 
     @staticmethod
+    def GetActiveUsersByPartnerId(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetActiveUsersByPartnerId',
+            auth__pb2.GetUserDetailsByPartnerIdRequest.SerializeToString,
+            auth__pb2.GetUserDetailsByPartnerIdResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetUserParentDetails(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetUserParentDetails',
+            auth__pb2.GetUserParentDetailsRequest.SerializeToString,
+            auth__pb2.GetUserParentDetailsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def GetPartnerMetaDataDetails(request,
             target,
             options=(),
@@ -548,7 +839,7 @@ class AuthService(object):
             _registered_method=True)
 
     @staticmethod
-    def GetPartnerServicesDetails(request,
+    def GetWalletTransactionHistory(request,
             target,
             options=(),
             channel_credentials=None,
@@ -561,36 +852,9 @@ class AuthService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/auth.AuthService/GetPartnerServicesDetails',
-            auth__pb2.GetPartnerServiceRequest.SerializeToString,
-            auth__pb2.GetPartnerServiceDetailsResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetServiceBoardUsersDetails(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/auth.AuthService/GetServiceBoardUsersDetails',
-            auth__pb2.GetUsersDetailsRequest.SerializeToString,
-            auth__pb2.GetServiceBoardUserDetailsResponse.FromString,
+            '/auth.AuthService/GetWalletTransactionHistory',
+            auth__pb2.GetWalletTransactionHistoryRequest.SerializeToString,
+            auth__pb2.GetWalletTransactionHistoryResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -618,6 +882,298 @@ class AuthService(object):
             '/auth.AuthService/GetPartnerApiKey',
             auth__pb2.GetPartnerApiKeyRequest.SerializeToString,
             auth__pb2.GetPartnerApiKeyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetUserParentHierarchy(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetUserParentHierarchy',
+            auth__pb2.GetUserParentHierarchyRequest.SerializeToString,
+            auth__pb2.GetUserParentHierarchyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetCountriesByIds(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetCountriesByIds',
+            auth__pb2.GetCountriesByIdsRequest.SerializeToString,
+            auth__pb2.GetCountriesByIdsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetStatesByIds(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetStatesByIds',
+            auth__pb2.GetStatesByIdsRequest.SerializeToString,
+            auth__pb2.GetStatesByIdsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetCitiesByIds(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetCitiesByIds',
+            auth__pb2.GetCitiesByIdsRequest.SerializeToString,
+            auth__pb2.GetCitiesByIdsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetCountriesByNames(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetCountriesByNames',
+            auth__pb2.GetCountriesByNamesRequest.SerializeToString,
+            auth__pb2.GetCountriesByNamesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetStatesByNames(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetStatesByNames',
+            auth__pb2.GetStatesByNamesRequest.SerializeToString,
+            auth__pb2.GetStatesByNamesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetCitiesByNames(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetCitiesByNames',
+            auth__pb2.GetCitiesByNamesRequest.SerializeToString,
+            auth__pb2.GetCitiesByNamesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetAllRoles(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/GetAllRoles',
+            auth__pb2.GetAllRolesRequest.SerializeToString,
+            auth__pb2.GetAllRolesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+
+class PartnerMetaDataServiceStub(object):
+    """service for get partner meta data definitions
+    """
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.GetPartnerServicesDetails = channel.unary_unary(
+                '/auth.PartnerMetaDataService/GetPartnerServicesDetails',
+                request_serializer=auth__pb2.GetPartnerServiceRequest.SerializeToString,
+                response_deserializer=auth__pb2.GetPartnerServiceDetailsResponse.FromString,
+                _registered_method=True)
+
+
+class PartnerMetaDataServiceServicer(object):
+    """service for get partner meta data definitions
+    """
+
+    def GetPartnerServicesDetails(self, request, context):
+        """RPC to get partner enabled services
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_PartnerMetaDataServiceServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'GetPartnerServicesDetails': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetPartnerServicesDetails,
+                    request_deserializer=auth__pb2.GetPartnerServiceRequest.FromString,
+                    response_serializer=auth__pb2.GetPartnerServiceDetailsResponse.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'auth.PartnerMetaDataService', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('auth.PartnerMetaDataService', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class PartnerMetaDataService(object):
+    """service for get partner meta data definitions
+    """
+
+    @staticmethod
+    def GetPartnerServicesDetails(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.PartnerMetaDataService/GetPartnerServicesDetails',
+            auth__pb2.GetPartnerServiceRequest.SerializeToString,
+            auth__pb2.GetPartnerServiceDetailsResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -59,6 +59,11 @@ SIZE_DEBT: dict[str, str] = {
     # integration service past 800; the service split (sync/lifecycle/policy
     # lanes) shrinks it (specced next, P3+).
     "voiceai/modules/tools/integration_service.py": "spec-0081",
+    # spec-0074 (console-core gRPC): auth.proto resynced to console-core's
+    # current version (ListPartners/GetActiveUsersByPartnerId and others
+    # added for the Phase 2 identity backfill) — generated code, grows with
+    # the proto, not splittable.
+    "voiceai/pub/auth_pb2_grpc.py": "spec-0074",
 }
 
 #: Kernel ceilings (blueprint target-tree budgets; measured well below today).

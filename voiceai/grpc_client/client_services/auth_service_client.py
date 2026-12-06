@@ -257,6 +257,50 @@ class TalkoAuthServiceClient(TalkoGRPCClient):
             raise
 
     @TalkoGRPCClient.call_with_retry
+    async def list_partners(self, *, is_active_only: bool | None = None) -> list[dict]:
+        """Every partner console-core knows about — the Phase 2 backfill's
+        starting point for building its email -> partner_id index."""
+        logger.info(f"Sending ListPartners request (is_active_only={is_active_only})")
+        kwargs = {} if is_active_only is None else {"is_active_only": is_active_only}
+        request = auth_pb2.ListPartnersRequest(**kwargs)
+        try:
+            response = await self.stub.ListPartners(request)
+            return [
+                {"partner_id": p.partner_id, "name": p.name, "is_active": p.is_active}
+                for p in response.partners
+            ]
+        except AioRpcError as exc:
+            logger.error(f"Error during ListPartners call: {exc}")
+            return []
+
+    @TalkoGRPCClient.call_with_retry
+    async def get_active_users_by_partner_id(self, partner_id) -> list[dict]:
+        """Every active user under one partner — the per-partner directory page
+        the console-core-identity backfill (Phase 2) uses to build an
+        email -> (partner_id, user_id, role_hierarchy) index, since there is
+        no bulk email-lookup RPC.
+        """
+        pid = console_id_str(partner_id)
+        logger.info(f"Sending GetActiveUsersByPartnerId request for partner_id: {pid}")
+        request = auth_pb2.GetUserDetailsByPartnerIdRequest(partner_id=pid)
+        try:
+            response = await self.stub.GetActiveUsersByPartnerId(request)
+            return [
+                {
+                    "user_id": u.id,
+                    "name": u.name,
+                    "email": u.email,
+                    "role": u.role,
+                    "role_hierarchy": u.role_hierarchy,
+                    "role_data_scope": u.role_data_scope,
+                }
+                for u in response.users
+            ]
+        except AioRpcError as exc:
+            logger.error(f"Error during GetActiveUsersByPartnerId call: {exc}")
+            return []
+
+    @TalkoGRPCClient.call_with_retry
     async def get_partner_api_key(self, partner_id):
         logger.info(f"Getting API Key for Partner ID: {partner_id}")
 
