@@ -530,10 +530,14 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
     async def redeem_ticket(self, ticket: str | None) -> Principal | None:
         """Swap a single-use ws ticket for its principal (or `None`).
 
-        The redeemed principal carries the same tenant/team projection as the
-        session/key/JWT resolvers (spec 0040): the voice WS controller binds
-        `principal.tenant_id`, so a tenant-less ticket principal would strand
-        the call on the system tenant.
+        Console-core migration Phase 6: the principal is rebuilt directly from
+        the fields `mint_ticket` stamped onto the ticket row itself, never by
+        re-fetching a local `User` — a console-core-resolved principal (the
+        common case once `CONSOLE_AUTH_ENABLED` is on) has no local `User` row
+        to fetch at all. This drops the mint-time user's disabled/tenant-
+        suspended re-check that redeem used to perform for local sessions;
+        the ticket's 60s TTL (`WS_TICKET_TTL_S`) is the accepted staleness
+        window for that trade.
         """
         if not ticket:
             return None
@@ -548,21 +552,15 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         if expires_at < utc_now():
             return None
-        user = await self._users.get_by_id(session.user_id)
-        if not user or user.disabled:
-            return None
-        if await self._tenant_is_suspended(user):
-            return None
-        tenant_id, teams, team_roles = await self._resolve_tenancy(user)
         return Principal(
-            user_id=user.user_id,
-            email=user.email,
-            org_id=user.org_id,
-            tenant_id=tenant_id,
-            teams=teams,
-            team_roles=team_roles,
-            role=user.role,
-            auth_type="session",
+            user_id=session.user_id,
+            email=session.email,
+            org_id=session.org_id,
+            tenant_id=session.tenant_id or "system",
+            role=session.role or "viewer",
+            auth_type=session.auth_type or "session",
+            scopes=session.scopes,
+            key_id=session.key_id,
         )
 
     async def mint_ticket(self, principal: Principal) -> str:
@@ -579,4 +577,9 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
             ttl_s=C.WS_TICKET_TTL_S,
             kind=C.WS_TICKET_KIND,
             tenant_id=principal.tenant_id,
+            email=principal.email,
+            role=principal.role,
+            auth_type=principal.auth_type,
+            scopes=principal.effective_scopes(),
+            key_id=principal.key_id,
         )

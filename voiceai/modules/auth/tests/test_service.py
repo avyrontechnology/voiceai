@@ -529,6 +529,59 @@ async def test_ticket_mint_redeem_is_single_use() -> None:
     assert await service.redeem_ticket("bogus") is None
 
 
+async def test_ticket_redeems_from_its_own_snapshot_not_a_live_user_lookup() -> None:
+    """Console-core migration Phase 6: redeem never re-fetches a local `User`.
+
+    A console-core-resolved principal has no local `User` row at all — the
+    fix that makes that redeemable is the same one this proves for a local
+    principal too: deleting the minting user between mint and redeem no
+    longer invalidates an in-flight ticket, because redeem rebuilds the
+    Principal from what mint_ticket stamped onto the ticket row itself.
+    """
+    store = FakeAuthStore()
+    service = _make_service(store, _JWT)
+    owner, owner_tokens = await _signed_up(service)
+    owner_p = await service.authenticate(owner_tokens.legacy_token, None)
+
+    ticket = await service.mint_ticket(owner_p)
+    await store.delete_user(owner.user_id)
+    redeemed = await service.redeem_ticket(ticket)
+
+    assert redeemed is not None
+    assert redeemed.user_id == owner.user_id
+    assert redeemed.role == owner_p.role
+    assert redeemed.auth_type == "session"
+
+
+async def test_console_resolved_principal_with_no_local_user_row_can_still_use_a_ticket() -> None:
+    """The actual bug Phase 6 fixes: a console-core principal has no local `User` at all.
+
+    Before this fix, redeem_ticket's User re-fetch meant every console-
+    delegated caller's voice call would be silently denied the moment
+    CONSOLE_AUTH_ENABLED went on — there's no local row to find by a
+    console-core partner uuid. `console_id` here is never written to
+    `store`'s users at all, proving redeem doesn't need one to exist.
+    """
+    store = FakeAuthStore()
+    service = _make_service(store, _JWT)
+    console_principal = Principal(
+        user_id="console-user-9f3a",
+        email=None,
+        tenant_id="console-partner-77",
+        role="admin",
+        auth_type="session",
+    )
+
+    ticket = await service.mint_ticket(console_principal)
+    redeemed = await service.redeem_ticket(ticket)
+
+    assert redeemed is not None
+    assert redeemed.user_id == "console-user-9f3a"
+    assert redeemed.tenant_id == "console-partner-77"
+    assert redeemed.role == "admin"
+    assert redeemed.has_scope("calls:write")
+
+
 async def test_ticket_needs_calls_write_scope() -> None:
     """Viewers read 403 on ticket mint."""
     store = FakeAuthStore()
@@ -703,8 +756,6 @@ async def test_naive_datetimes_from_redis_style_rows_still_compare() -> None:
     assert await service.redeem_ticket(ticket) is None
     nailed, _ = await service.accept_invite(raw, None, "n-pass-1")
     assert nailed.email == "n@x.test"
-    await store.delete_user(owner.user_id)
-    assert await service.redeem_ticket(await service.mint_ticket(owner_p)) is None
 
 
 async def test_logout_without_principal_still_revokes() -> None:

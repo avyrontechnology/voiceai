@@ -292,12 +292,17 @@ async def test_mongo_fallback_pins_natural_keys() -> None:
 # -- ticket redemption (integrator seam) ---------------------------------------
 
 
-async def test_redeemed_ticket_carries_projected_tenancy() -> None:
-    """The ws ticket path projects tenant/teams like the other resolvers.
+async def test_redeemed_ticket_carries_the_minting_principals_own_tenancy() -> None:
+    """Console-core migration Phase 6: the ticket is a snapshot, not a re-derivation.
 
-    `redeem_ticket` was the one credential path outside the three spec-owned
-    resolvers; the voice WS controller binds `principal.tenant_id`, so a
-    tenant-less ticket principal would strand the call on the system tenant.
+    `redeem_ticket` used to re-fetch the minting user's row and re-project
+    tenant/teams from their *current* memberships — which only works when a
+    local `User` row exists. A console-core-resolved principal has none, so
+    redeem now rebuilds the Principal straight from what `mint_ticket`
+    stamped onto the ticket row: `tenant_id`/`role`/`scopes` round-trip
+    unchanged, and `teams`/`team_roles` are no longer projected at all (empty
+    even when the minting user has real memberships, as set up below) — the
+    live store is never consulted at redeem time.
     """
     store = FakeAuthStore()
     service = _make_service(store, None)
@@ -315,10 +320,18 @@ async def test_redeemed_ticket_carries_projected_tenancy() -> None:
         )
     )
 
-    ticket = await service.mint_ticket(_principal("user-1", tenant.tenant_id, "owner"))
+    minting_principal = Principal(
+        user_id="user-1",
+        email="user-1@x.test",
+        tenant_id=tenant.tenant_id,
+        role="owner",
+        auth_type="session",
+    )
+    ticket = await service.mint_ticket(minting_principal)
     redeemed = await service.redeem_ticket(ticket)
 
     assert redeemed is not None
     assert redeemed.tenant_id == tenant.tenant_id
-    assert redeemed.teams == [team_id]
-    assert redeemed.team_roles == {team_id: "member"}
+    assert redeemed.role == "owner"  # the minting principal's role, not the stored user's ("member")
+    assert redeemed.teams == []
+    assert redeemed.team_roles == {}

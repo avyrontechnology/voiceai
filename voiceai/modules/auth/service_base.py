@@ -146,8 +146,19 @@ class AuthServiceBase:
             "session", "ws-ticket"
         ] = C.SESSION_KIND,  # why: Literal mirrors SessionRecord.kind so mypy pins the ledger
         tenant_id: str | None = None,
+        email: str | None = None,
+        role: str | None = None,
+        auth_type: str | None = None,
+        scopes: list[str] | None = None,
+        key_id: str | None = None,
     ) -> str:
-        """Mint one session row, returning the RAW token (shown once — rule: secret)."""
+        """Mint one session row, returning the RAW token (shown once — rule: secret).
+
+        The ``email``/``role``/``auth_type``/``scopes``/``key_id`` snapshot is
+        only ever populated for ``kind="ws-ticket"`` (console-core migration
+        Phase 6) — every other caller omits them and the row keeps today's
+        narrower shape.
+        """
         token = new_token()
         await self._store.save_session(
             SessionRecord(
@@ -157,6 +168,11 @@ class AuthServiceBase:
                 tenant_id=tenant_id,
                 kind=kind,
                 expires_at=utc_now() + timedelta(seconds=ttl_s),
+                email=email,
+                role=role,
+                auth_type=auth_type,
+                scopes=scopes or [],
+                key_id=key_id,
             )
         )
         return token
