@@ -195,7 +195,7 @@ def _build_tenant_resolver(auth_service: Any) -> Any:
 def _build_console_identity_resolver(redis_cache: Any) -> Any:
     """Expose console-delegated credential -> (context, principal) resolution.
 
-    Phase 1 of the console-core auth/RBAC/wallet migration: a drop-in
+    Console-core auth/RBAC/wallet migration (Phases 1 and 4): a drop-in
     alternative to ``_build_tenant_resolver`` (same call signature, same
     ``(context, principal)`` contract), selected by ``CONSOLE_AUTH_ENABLED``
     at app-build time (``create_app`` picks one middleware or the other,
@@ -212,10 +212,15 @@ def _build_console_identity_resolver(redis_cache: Any) -> Any:
     Returns:
         A ``ConsolePrincipalResolver`` bound ``resolve_request_identity``.
     """
-    from voiceai.modules.auth.adapters.console_grpc import get_talko_auth_service_client
+    from voiceai.modules.auth.adapters.console_grpc import (
+        get_api_key_service_client,
+        get_talko_auth_service_client,
+    )
     from voiceai.modules.auth.console_identity import ConsolePrincipalResolver
 
-    resolver = ConsolePrincipalResolver(get_talko_auth_service_client(), redis_cache)
+    resolver = ConsolePrincipalResolver(
+        get_talko_auth_service_client(), redis_cache, get_api_key_service_client()
+    )
     return resolver.resolve_request_identity
 
 

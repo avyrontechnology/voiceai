@@ -38,7 +38,11 @@ MODULE: ModuleDef = ModuleDef(
     # Raised from 8000: console-core migration Phase 1 (console_identity.py +
     # tests) measured at 8042; headroom left for Phases 3-4 (RBAC permission
     # mapping, API-key cutover), which land in this same module.
-    max_lines=8200,
+    # Raised again from 8200: Phase 4's API-key consumption-only additions
+    # (console_identity.py's _api_key_principal, tests) measured at 8219;
+    # headroom left for the migration's remaining phases, which land in
+    # this same module.
+    max_lines=8350,
 )
 
 __all__ = [
