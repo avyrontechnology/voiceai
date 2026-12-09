@@ -510,6 +510,7 @@ def test_router_mounts_ws_plus_place_call_surface() -> None:
         PARTNERS_PATH,
         PARTNERS_PREVIEW_PATH,
         PLACE_CALL_PATH,
+        PSTN_CDR_PATH,
     )
 
     assert [getattr(route, "path", "") for route in voice.MODULE.router.routes] == [
@@ -524,6 +525,7 @@ def test_router_mounts_ws_plus_place_call_surface() -> None:
         PARTNERS_CONNECT_PATH,
         PARTNER_REFRESH_PATH,
         INBOUND_TWILIO_PATH,
+        PSTN_CDR_PATH,
     ]
 
 

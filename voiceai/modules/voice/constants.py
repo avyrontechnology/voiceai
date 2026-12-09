@@ -219,3 +219,14 @@ TWIML_SAY_TEMPLATE: Final[str] = '<?xml version="1.0" encoding="UTF-8"?><Respons
 #: Spoken when the inbound greeting is unset; the canonical unset→welcome
 #: behavior lives in the composition hunk (the webhook answers pre-session).
 TWIML_DEFAULT_GREETING: Final[str] = "Hello. Thank you for calling."
+
+# --- PSTN CDR webhook (talko relay, Piopiy/TeleCMI calls) ----------------------------
+#: Generic, vendor-labeled call-outcome webhook — talko's PSTN webhook
+#: handler relays Piopiy's own CDR/event deliveries here once correlated
+#: (talko computes the CDR data; this isn't a raw vendor payload). Carrier
+#: webhooks are unauthenticated-by-design at the route level in this
+#: codebase (see inbound_twilio) — authenticity here comes from
+#: X-Webhook-Secret, not a session/API-key scope.
+PSTN_CDR_PATH: Final[str] = "/pstn-cdr"
+#: Header carrying the shared secret (mirrors talko/makun-ai's own relay).
+WEBHOOK_SECRET_HEADER: Final[str] = "x-webhook-secret"

@@ -109,3 +109,24 @@ class VoiceContract:
         partner_id: str | None = None
         dids: list[str] = Field(default_factory=list)
         display_name: str = ""
+
+    class PstnCdrWebhookPayload(BaseModel):
+        """Generic, vendor-labeled call-outcome webhook from talko.
+
+        Mirrors makun-ai's own ``PstnCdrWebhookPayload`` field-for-field: talko's
+        PSTN webhook handler has already mapped a vendor's own CDR fields (Piopiy
+        today) into this clean, known shape — there is no raw vendor payload to
+        forward verbatim. ``vendor`` is a pure audit label (e.g. "piopiy").
+        """
+
+        vendor: str
+        call_id: str
+        partner_id: int
+        did_number: str | None = None
+        phone: str | None = None
+        duration_seconds: int = 0
+        hangup_by: str | None = None
+        call_status: str | None = None
+        hangup_cause: str | None = None
+        call_recording: str | None = None
+        call_date_time: int | None = None

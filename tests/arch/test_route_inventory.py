@@ -150,6 +150,7 @@ PINNED_ROUTES: frozenset[str] = frozenset(
         "POST /api/v1/phone-numbers/{number_id}/assign",
         "POST /api/v1/phone-numbers/{number_id}/unassign",
         "POST /api/v1/privacy/consent",
+        "POST /api/v1/pstn-cdr",
         "POST /api/v1/sub-accounts",
         "POST /api/v1/sub-accounts/{sub_id}/members",
         "POST /api/v1/talko/partners",

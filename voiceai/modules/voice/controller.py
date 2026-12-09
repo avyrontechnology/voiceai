@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Request, WebSocket
 from starlette.responses import JSONResponse, Response
 
 from voiceai.common.constants import CONTAINER_STATE_ATTR
-from voiceai.common.errors import AppError, ConfigurationError
+from voiceai.common.errors import AppError, ConfigurationError, UnauthorizedError
 from voiceai.common.ids import new_id
 from voiceai.common.logger import get_logger
 from voiceai.common.responses import error_response, success_response
@@ -41,11 +41,13 @@ from voiceai.modules.voice.constants import (
     PARTNERS_PATH,
     PARTNERS_PREVIEW_PATH,
     PLACE_CALL_PATH,
+    PSTN_CDR_PATH,
     TWILIO_SIGNATURE_HEADER,
     TWIML_DEFAULT_GREETING,
     TWIML_MEDIA_TYPE,
     TWIML_REJECT,
     TWIML_SAY_TEMPLATE,
+    WEBHOOK_SECRET_HEADER,
     WS_CLOSE_DARK,
     WS_CLOSE_DENIED,
     WS_CLOSE_UNKNOWN_AGENT,
@@ -64,6 +66,7 @@ UpdateTalkoPartnerRequest = VoiceContract.UpdateTalkoPartnerRequest
 TalkoPartnerListResponse = VoiceContract.TalkoPartnerListResponse
 TalkoPartnerPreview = VoiceContract.TalkoPartnerPreview
 TalkoPartnerView = VoiceContract.TalkoPartnerView
+PstnCdrWebhookPayload = VoiceContract.PstnCdrWebhookPayload
 
 # NOTE: handlers return `JSONResponse` envelopes, which FastAPI serves verbatim —
 # `response_model` therefore documents (and freezes, via schema tests) the `data`
@@ -529,3 +532,44 @@ async def inbound_twilio(request: Request, environment: EnvironmentDep) -> Respo
     byte-identically (Decisions 1 and 6 — no oracle).
     """
     return await _answer_inbound_twilio(request, environment)
+
+
+@router.post(PSTN_CDR_PATH)
+@inject
+async def pstn_cdr_webhook(
+    payload: PstnCdrWebhookPayload,
+    request: Request,
+    environment: EnvironmentDep,
+) -> JSONResponse:
+    """Ingest a vendor call-outcome relay from talko (Piopiy/TeleCMI calls).
+
+    Thin layer only (Rule 1f), same shape as ``inbound_twilio`` above: talko's
+    PSTN webhook handler has already mapped Piopiy's own CDR fields into this
+    clean payload and computed outcome data itself — there is no raw vendor
+    payload here to validate further. Authenticity comes from a shared
+    secret (``X-Webhook-Secret``), not a session/API-key scope, matching
+    every other vendor-webhook route in this module.
+
+    There is no execution-correlation write yet: nothing in this codebase
+    maps a trunk-dialed call's vendor call_id back to its `Execution` row
+    (see `voiceai.platform.talko_dialer`'s own documented limitation — "no
+    Talko->voiceai completion callback yet"). This route exists so the data
+    is not silently dropped while that correlation is still unbuilt; it
+    logs the outcome so it's visible to operators.
+    """
+    secret = environment.pstn_cdr_webhook_secret
+    if not secret or request.headers.get(WEBHOOK_SECRET_HEADER) != secret:
+        logger.warning("pstn-cdr rejected: bad/missing webhook secret vendor=%s", payload.vendor)
+        return error_response(UnauthorizedError("Invalid webhook secret"))
+    logger.info(
+        "pstn-cdr received vendor=%s call_id=%s partner_id=%s duration_s=%s "
+        "call_status=%s hangup_by=%s hangup_cause=%s",
+        payload.vendor,
+        payload.call_id,
+        payload.partner_id,
+        payload.duration_seconds,
+        payload.call_status,
+        payload.hangup_by,
+        payload.hangup_cause,
+    )
+    return success_response({"status": "received", "call_id": payload.call_id})

@@ -84,7 +84,10 @@ MODULE: ModuleDef = ModuleDef(
     # ratchet back with the next slice.
     # Bumped for spec-0056 (tools executor port seam: +1 adapter file): +200,
     # ratchet back with the next slice.
-    max_lines=50600,
+    # Bumped for the pstn-cdr webhook (talko's Piopiy/TeleCMI CDR relay —
+    # constants, schema, controller route, regression pins): +100, ratchet
+    # back with the next slice.
+    max_lines=50700,
 )
 
 # Register built-in providers at module load time (spec 0065)
