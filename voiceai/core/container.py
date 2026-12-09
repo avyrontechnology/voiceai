@@ -380,10 +380,33 @@ def create_wallet_repository(db_client: Any) -> Any:
     return MongoWalletRepository(wallet_repo, ledger_repo, template_repo)
 
 
-def _build_wallet_service(db_client: Any) -> Any:
+def _build_wallet_service(db_client: Any, environment: Any) -> Any:
+    """Build the wallet service, wiring console-core's balance RPC when enabled.
+
+    Phase 5 of the console-core auth/RBAC/wallet migration: the console
+    client is only ever constructed when ``CONSOLE_AUTH_ENABLED`` is also
+    on, because ``WalletService``'s console path keys its lookup on the
+    ambient ``current_tenant().tenant_id`` — which is only a real
+    console-core partner_id once auth itself is console-delegated
+    (``ConsoleAuthMiddleware`` is what binds it that way). Gating on the
+    auth flag here, rather than adding a second wallet-specific flag, is
+    deliberate: it makes the invalid combination (wallet cutover on, auth
+    cutover off) unrepresentable instead of a misconfiguration to guard
+    against at call time.
+
+    Args:
+        db_client: `InMemoryDatabase` (tests/dev) or `MotorDatabase` (Atlas).
+        environment: The app `Environment`, read for `console_auth_enabled`.
+
+    Returns:
+        A `WalletService` over the tenant-scoped local repository, plus
+        console-core's client when the auth migration is far enough along.
+    """
+    from voiceai.modules.wallet.adapters.console_grpc import get_wallet_service_client
     from voiceai.modules.wallet.service import WalletService
 
-    return WalletService(create_wallet_repository(db_client))
+    console_wallet_client = get_wallet_service_client() if environment.console_auth_enabled else None
+    return WalletService(create_wallet_repository(db_client), console_wallet_client)
 
 
 def _build_numbers_repository(db_client: Any) -> Any:
@@ -1372,7 +1395,7 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     )
 
     # Wallet Module
-    wallet_service = providers.Factory(_build_wallet_service, db_client=db_client)
+    wallet_service = providers.Factory(_build_wallet_service, db_client=db_client, environment=environment)
 
     # Voices Module: per-request tenant view (spec 0025). Factory, never
     # Singleton — same pinning hazard as the other scoped views.

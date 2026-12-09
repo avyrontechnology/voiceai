@@ -169,6 +169,26 @@ class TestBuildContainer:
             assert isinstance(container.voice_call_service(), VoiceCallService)
             assert isinstance(container.wallet_service(), WalletService)
 
+    def test_wallet_service_has_no_console_client_by_default(self, arch_environment: Environment) -> None:
+        """CONSOLE_AUTH_ENABLED off (the default): wallet stays local-only."""
+        from voiceai.common.tenancy import SYSTEM_TENANT_ID, TenantContext, bind_tenant
+
+        container = build_container(arch_environment)
+        with bind_tenant(TenantContext(tenant_id=SYSTEM_TENANT_ID, request_id="composition")):
+            assert container.wallet_service()._console_wallet_client is None
+
+    async def test_wallet_service_gets_a_console_client_when_auth_migration_is_on(
+        self, arch_environment: Environment
+    ) -> None:
+        """Phase 5: the wallet cutover piggybacks on CONSOLE_AUTH_ENABLED, not a flag of its own."""
+        from voiceai.common.tenancy import SYSTEM_TENANT_ID, TenantContext, bind_tenant
+        from voiceai.modules.wallet.adapters.console_grpc import WalletServiceClient
+
+        env = arch_environment.model_copy(update={"console_auth_enabled": True})
+        container = build_container(env)
+        with bind_tenant(TenantContext(tenant_id=SYSTEM_TENANT_ID, request_id="composition")):
+            assert isinstance(container.wallet_service()._console_wallet_client, WalletServiceClient)
+
 
 class TestRedisFactory:
     """`core.redis` — the client the container registers and the probe it exposes."""

@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from voiceai.common.tenancy import TenantContext, bind_tenant
 from voiceai.core.db import InMemoryDatabase
 from voiceai.database.constants import Collections
 from voiceai.database.repository import InMemoryRepository
@@ -17,6 +18,18 @@ from voiceai.modules.wallet.models import LedgerEntry, StoredTemplate, Wallet
 from voiceai.modules.wallet.repository import MongoWalletRepository
 from voiceai.modules.wallet.schemas import WalletContract
 from voiceai.modules.wallet.service import WalletService
+
+
+class FakeConsoleWalletClient:
+    """Stands in for WalletServiceClient: records the partner_ids it was asked for."""
+
+    def __init__(self, *, wallets: list[dict] | None = None):
+        self._wallets = wallets if wallets is not None else []
+        self.requested_partner_ids: list[list[str]] = []
+
+    async def get_wallets_by_partner_ids(self, partner_ids: list) -> list[dict]:
+        self.requested_partner_ids.append(list(partner_ids))
+        return self._wallets
 
 
 def _service() -> WalletService:
@@ -103,3 +116,86 @@ async def test_templates_list_get_import_and_404() -> None:
     assert set(imported) == {"agent_payload"}
     with pytest.raises(TemplateNotFoundError):
         await service.get_template("no-such-template")
+
+
+class TestConsoleWalletBalance:
+    """Phase 5 of the console-core migration: balance reads delegate when wired."""
+
+    async def test_no_console_client_uses_local_singleton(self) -> None:
+        """Unset console_wallet_client (the default): behaves exactly as before."""
+        wallet = await _service().get_wallet()
+        assert wallet.balance_credits == 0.0
+        assert wallet.currency == "credits"
+
+    async def test_console_client_wired_reads_console_balance(self) -> None:
+        console_client = FakeConsoleWalletClient(
+            wallets=[{"id": "w-1", "partner_id": "p-1", "balance": 42.5, "currency": "INR"}]
+        )
+        service = WalletService(
+            MongoWalletRepository(
+                InMemoryRepository(InMemoryDatabase(), Collections.WALLETS, Wallet),
+                InMemoryRepository(InMemoryDatabase(), Collections.LEDGER, LedgerEntry),
+                InMemoryRepository(InMemoryDatabase(), Collections.AGENT_TEMPLATES, StoredTemplate),
+            ),
+            console_client,
+        )
+
+        with bind_tenant(TenantContext(tenant_id="p-1", request_id="req-1")):
+            wallet = await service.get_wallet()
+
+        assert wallet.id == "w-1"
+        assert wallet.balance_credits == 42.5
+        assert wallet.currency == "INR"
+        assert console_client.requested_partner_ids == [["p-1"]]
+
+    async def test_console_client_queries_the_ambient_tenant_not_a_fixed_one(self) -> None:
+        console_client = FakeConsoleWalletClient(
+            wallets=[{"id": "w-2", "partner_id": "p-2", "balance": 7.0, "currency": "USD"}]
+        )
+        service = WalletService(
+            MongoWalletRepository(
+                InMemoryRepository(InMemoryDatabase(), Collections.WALLETS, Wallet),
+                InMemoryRepository(InMemoryDatabase(), Collections.LEDGER, LedgerEntry),
+                InMemoryRepository(InMemoryDatabase(), Collections.AGENT_TEMPLATES, StoredTemplate),
+            ),
+            console_client,
+        )
+
+        with bind_tenant(TenantContext(tenant_id="p-2", request_id="req-1")):
+            await service.get_wallet()
+
+        assert console_client.requested_partner_ids == [["p-2"]]
+
+    async def test_unprovisioned_partner_wallet_fails_open_to_zero(self) -> None:
+        """No row for this partner yet: a legitimate state, not a transport error."""
+        console_client = FakeConsoleWalletClient(wallets=[])
+        service = WalletService(
+            MongoWalletRepository(
+                InMemoryRepository(InMemoryDatabase(), Collections.WALLETS, Wallet),
+                InMemoryRepository(InMemoryDatabase(), Collections.LEDGER, LedgerEntry),
+                InMemoryRepository(InMemoryDatabase(), Collections.AGENT_TEMPLATES, StoredTemplate),
+            ),
+            console_client,
+        )
+
+        with bind_tenant(TenantContext(tenant_id="p-3", request_id="req-1")):
+            wallet = await service.get_wallet()
+
+        assert wallet.balance_credits == 0.0
+
+    async def test_console_client_wired_without_bound_tenant_raises(self) -> None:
+        """No ambient tenant bound: same hard failure as every other ambient-tenant read."""
+        from voiceai.common.errors import TenantNotBoundError
+
+        console_client = FakeConsoleWalletClient(wallets=[])
+        service = WalletService(
+            MongoWalletRepository(
+                InMemoryRepository(InMemoryDatabase(), Collections.WALLETS, Wallet),
+                InMemoryRepository(InMemoryDatabase(), Collections.LEDGER, LedgerEntry),
+                InMemoryRepository(InMemoryDatabase(), Collections.AGENT_TEMPLATES, StoredTemplate),
+            ),
+            console_client,
+        )
+
+        with pytest.raises(TenantNotBoundError):
+            await service.get_wallet()

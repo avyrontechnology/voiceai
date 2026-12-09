@@ -46,6 +46,8 @@ TENANT_ID_FLAGGED: frozenset[str] = frozenset(
         "voiceai/modules/auth/controller.py",  # spec 0040: identity CRUD routes
         "voiceai/modules/auth/console_identity.py",  # console-core migration Phase 1: partner_id as tenant_id
         "voiceai/modules/auth/tests/test_console_identity.py",  # console-core migration Phase 1: resolver pins
+        "voiceai/modules/wallet/service.py",  # console-core migration Phase 5: ambient tenant_id as partner_id
+        "voiceai/modules/wallet/tests/test_service.py",  # console-core migration Phase 5: balance-cutover pins
         "voiceai/modules/numbers/tests/test_numbers_repository.py",  # spec 0074: tenant-isolation pin
         "voiceai/modules/knowledge/tests/test_knowledge_repository.py",  # spec 0075: tenant-isolation pin
         "voiceai/modules/webhooks/tests/test_webhooks_unit.py",  # spec 0076: tenant-scoped repository
