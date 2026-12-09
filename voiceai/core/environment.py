@@ -199,6 +199,13 @@ class Environment(BaseModel):
     #: partner's own talko_api_key, which identifies WHICH partner).
     #: ``TALKO_GRPC_API_KEY`` in the environment.
     talko_grpc_api_key: str = "talko-key"
+    #: Shared secret talko's PSTN webhook relay sends as X-Webhook-Secret on
+    #: POST /pstn-cdr (vendor call-outcome data for Piopiy/TeleCMI calls —
+    #: see voice/controller.py's pstn_cdr_webhook). Must match talko's own
+    #: CDR_WEBHOOK_RELAY_SECRET. Empty disables the route (every delivery
+    #: rejected), matching this codebase's fail-closed default for secrets.
+    #: ``PSTN_CDR_WEBHOOK_SECRET`` in the environment.
+    pstn_cdr_webhook_secret: str = ""
 
     #: Retention TTLs in seconds (spec 0073, GDPR Art. 5(1)(e) storage
     #: limitation): rows older than the TTL are soft-erased by the retention
