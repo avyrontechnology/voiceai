@@ -47,7 +47,10 @@ MODULE: ModuleDef = ModuleDef(
     # delete_user/change_password delegation, plus tests) measured at
     # 8898; small headroom left for Phase C (talko) if it ever touches
     # this module.
-    max_lines=9000,
+    # Raised again from 9000: closing the invite-delegation gap
+    # (list_invites/delete_invite now also delegate to console-core, plus
+    # their tests) measured at 9125.
+    max_lines=9200,
 )
 
 __all__ = [

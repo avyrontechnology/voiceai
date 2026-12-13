@@ -12,7 +12,7 @@ by spec 0040 (integrator): the identity program grew `service.py` past the
 from __future__ import annotations
 
 import logging
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import grpc
 from grpc.aio import AioRpcError
@@ -45,11 +45,6 @@ from voiceai.modules.auth.static_methods import hash_password, new_token, token_
 __all__ = ["AuthAdminMixin"]
 
 logger: logging.Logger = get_logger("auth")
-
-#: Marks a locally-saved Invite row as a shadow copy of a console-core
-#: invite (listing/audit visibility only) — never a real redeemable
-#: token_hash, so a local accept_invite lookup can never match it.
-_CONSOLE_INVITE_MARKER = "console-delegated:"
 
 
 class AuthAdminMixin(AuthServiceBase):
@@ -84,13 +79,16 @@ class AuthAdminMixin(AuthServiceBase):
         When ``TALKO_CENTRAL_LOGIN`` is set and the inviting admin already
         has a console-core identity (``partner_id`` set), delegates to
         console-core's ``CreateInvite`` RPC — the real, redeemable token
-        then lives only there. A local shadow `Invite` row (dummy
-        token_hash, never matchable by accept_invite) is still saved so
-        `list_invites` keeps working unchanged. Unlike `login()`, this does
-        NOT fall back to local-only on a console-core failure: a half-issued
-        invite that silently became local-only would be confusing and
-        couldn't be revoked from console-core later, so the error propagates
-        instead (fail closed on this write).
+        and the live pending/accepted state then live only there, nothing
+        is saved locally. `list_invites`/`delete_invite` know to look in
+        console-core too for these (see their own docstrings) — a saved
+        local shadow row would just go stale the moment it's accepted or
+        revoked there, since nothing here would ever update it. Unlike
+        `login()`, this does NOT fall back to local-only on a console-core
+        failure: a half-issued invite that silently became local-only
+        would be confusing and couldn't be revoked from console-core
+        later, so the error propagates instead (fail closed on this
+        write).
 
         Raises:
             ForbiddenError: When the caller is not an admin, or grants
@@ -127,22 +125,24 @@ class AuthAdminMixin(AuthServiceBase):
                         raise ForbiddenError("Not permitted to invite users in console-core") from exc
                     raise InvalidRequestError("Could not create invite in console-core") from exc
 
-                shadow = Invite(
-                    invite_id=new_id("inv"),
+                await self.audit(
+                    "invite", user_id=principal.user_id, email=principal.email, detail=f"{normalized_email} as {role}"
+                )
+                # Transient — not saved locally. console-core's invite_id is
+                # the real id here; list_invites/delete_invite address it
+                # by that id directly when delegating.
+                remote_invite = Invite(
+                    invite_id=result["invite_id"],
                     email=normalized_email,
                     name=name,
                     role=role,
                     org_id=principal.org_id,
                     tenant_id=principal.tenant_id,
-                    token_hash=_CONSOLE_INVITE_MARKER + result["invite_id"],
-                    expires_at=utc_now() + timedelta(seconds=C.INVITE_TTL_S),
+                    token_hash="",
+                    expires_at=datetime.fromtimestamp(int(result["expires_at"]) / 1000, tz=timezone.utc),
                     created_by=principal.user_id,
                 )
-                await self._store.save_invite(shadow)
-                await self.audit(
-                    "invite", user_id=principal.user_id, email=principal.email, detail=f"{normalized_email} as {role}"
-                )
-                return shadow, result["token"]
+                return remote_invite, result["token"]
 
         token = new_token()
         invite = Invite(
@@ -271,27 +271,109 @@ class AuthAdminMixin(AuthServiceBase):
     async def list_invites(self, principal: Principal) -> list[Invite]:
         """Return pending invites, token hashes never leaving the store (admins only).
 
+        Local invites are never console-delegated (those aren't saved
+        locally — see `invite()`), so the local list alone is already
+        correct for them. When ``TALKO_CENTRAL_LOGIN`` is set and the
+        caller has a console-core identity, also fetches that partner's
+        live pending invites from console-core's ``ListInvites`` RPC and
+        appends them — this is a read, so a console-core failure here
+        degrades to local-only results rather than failing the whole call
+        (unlike the write paths above).
+
         Raises:
             ForbiddenError: When the caller is not an admin.
         """
         ensure_authenticated(principal)
         ensure_permitted(principal.has_role("admin"), "Requires admin role or higher")
-        return [i for i in await self._store.list_invites() if not i.accepted and i.org_id == principal.org_id]
+        local = [i for i in await self._store.list_invites() if not i.accepted and i.org_id == principal.org_id]
+
+        if get_environment().talko_central_login:
+            caller = await self._store.get_user(principal.user_id)
+            if caller is not None and caller.partner_id:
+                from voiceai.modules.auth.adapters.console_grpc import TalkoAuthServiceClient
+
+                client = TalkoAuthServiceClient()
+                try:
+                    remote = await client.list_invites(acting_user_id=caller.user_id)
+                    pending_remote = [r for r in remote if not r["accepted"]]
+                    # ListInvites gives role_id, not a hierarchy — resolve
+                    # it the same way accept_invite does, via the
+                    # partner's role catalog, only when there's actually
+                    # something to resolve.
+                    roles_by_id = {}
+                    if pending_remote:
+                        roles_by_id = {
+                            role["id"]: role["hierarchy"]
+                            for role in await client.get_partner_roles(caller.partner_id)
+                        }
+                except AioRpcError as exc:
+                    logger.error("Console-core ListInvites failed for partner %s: %s", caller.partner_id, exc)
+                else:
+                    local.extend(
+                        Invite(
+                            invite_id=r["id"],
+                            email=r["email"],
+                            name=r["name"] or None,
+                            role=self._console_hierarchy_to_role(roles_by_id.get(r["role_id"])),
+                            org_id=principal.org_id,
+                            tenant_id=principal.tenant_id,
+                            token_hash="",
+                            expires_at=datetime.fromtimestamp(int(r["expires_at"]) / 1000, tz=timezone.utc),
+                            accepted=r["accepted"],
+                        )
+                        for r in pending_remote
+                    )
+
+        return local
 
     async def delete_invite(self, principal: Principal, invite_id: str) -> None:
         """Revoke an invite (admins only).
 
+        Tries the local store first. If no local row has this id and
+        ``TALKO_CENTRAL_LOGIN`` is set with the caller console-identified,
+        tries console-core's ``RevokeInvite`` RPC instead — `list_invites`
+        above hands back console-core's own invite_id for a delegated
+        invite, so this is the id the caller will pass back in for one of
+        those. Fails closed on a console-core error (a write): no local
+        fallback, nothing left half-revoked.
+
         Raises:
-            ForbiddenError: When the caller is not an admin.
-            AuthNotFoundError: When the invite does not exist or belongs to
-                another org (no cross-tenant oracle).
+            ForbiddenError: When the caller is not an admin, or (when
+                delegated) console-core rejects the caller's permission.
+            AuthNotFoundError: When the invite does not exist locally or
+                (when delegated) in console-core, or belongs to another
+                org (no cross-tenant oracle).
         """
         ensure_authenticated(principal)
         ensure_permitted(principal.has_role("admin"), "Requires admin role or higher")
-        invite: Invite = ensure_found(await self._store.get_invite(invite_id), "Invite not found")
-        self._ensure_same_org(invite.org_id, principal, "Invite")
-        await self._store.delete_invite(invite_id)
-        await self.audit("invite_revoked", user_id=principal.user_id, email=principal.email, detail=invite_id)
+        invite = await self._store.get_invite(invite_id)
+        if invite is not None:
+            self._ensure_same_org(invite.org_id, principal, "Invite")
+            await self._store.delete_invite(invite_id)
+            await self.audit("invite_revoked", user_id=principal.user_id, email=principal.email, detail=invite_id)
+            return
+
+        if get_environment().talko_central_login:
+            caller = await self._store.get_user(principal.user_id)
+            if caller is not None and caller.partner_id:
+                from voiceai.modules.auth.adapters.console_grpc import TalkoAuthServiceClient
+
+                client = TalkoAuthServiceClient()
+                try:
+                    await client.revoke_invite(acting_user_id=caller.user_id, invite_id=invite_id)
+                except AioRpcError as exc:
+                    logger.error("Console-core RevokeInvite failed for invite %s: %s", invite_id, exc)
+                    if exc.code() == grpc.StatusCode.PERMISSION_DENIED:
+                        raise ForbiddenError("Not permitted to revoke this invite in console-core") from exc
+                    if exc.code() == grpc.StatusCode.NOT_FOUND:
+                        raise AuthNotFoundError("Invite not found") from exc
+                    raise InvalidRequestError("Could not revoke invite in console-core") from exc
+                await self.audit(
+                    "invite_revoked", user_id=principal.user_id, email=principal.email, detail=invite_id
+                )
+                return
+
+        raise AuthNotFoundError("Invite not found")
 
     # -- admin --------------------------------------------------------------
 

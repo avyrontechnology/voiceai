@@ -235,7 +235,7 @@ class TestChangePasswordDelegation:
 
 @pytest.mark.asyncio
 class TestInviteDelegation:
-    async def test_delegates_and_saves_local_shadow(self):
+    async def test_delegates_and_returns_remote_invite_without_local_save(self):
         store = FakeAuthStore()
         service = _make_service(store)
         owner = await _owner_with_partner(store)
@@ -253,8 +253,10 @@ class TestInviteDelegation:
 
         assert token == "raw-remote-token"
         assert invite.email == "new@x.test"
-        assert invite.token_hash.startswith("console-delegated:")
-        assert store.invites[invite.invite_id].email == "new@x.test"
+        assert invite.invite_id == "cc-invite-1"
+        # Nothing saved locally for a delegated invite — console-core is
+        # the sole source of truth for it (list_invites fetches it live).
+        assert invite.invite_id not in store.invites
 
     async def test_stays_local_when_inviter_unmatched(self):
         store = FakeAuthStore()
@@ -266,7 +268,8 @@ class TestInviteDelegation:
         with _patched_env(True), _patched_client(client):
             invite, token = await service.invite(_owner_principal(owner), "new2@x.test", "New", "member")
 
-        assert not invite.token_hash.startswith("console-delegated:")
+        assert invite.token_hash  # a real local hash, not the empty string a delegated invite gets
+        assert invite.invite_id in store.invites
         client.create_invite.assert_not_awaited()
 
 
@@ -347,3 +350,140 @@ class TestAcceptInviteDelegation:
 
         assert user.email == "locally-invited@x.test"
         client.accept_invite.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+class TestListInvitesDelegation:
+    async def test_merges_local_and_remote_pending_invites(self):
+        from datetime import timedelta
+        from voiceai.common.datetime_utils import utc_now
+        from voiceai.modules.auth import constants as C
+        from voiceai.modules.auth.models.invite import Invite
+        from voiceai.modules.auth.static_methods import new_token, token_hash
+
+        store = FakeAuthStore()
+        service = _make_service(store)
+        owner = await _owner_with_partner(store)
+        local_invite = Invite(
+            invite_id="inv_local1",
+            email="local@x.test",
+            name="Local",
+            role="member",
+            org_id=owner.org_id,
+            token_hash=token_hash(new_token()),
+            expires_at=utc_now() + timedelta(seconds=C.INVITE_TTL_S),
+        )
+        await store.save_invite(local_invite)
+
+        client = AsyncMock()
+        client.list_invites = AsyncMock(
+            return_value=[
+                {"id": "cc-invite-1", "email": "remote@x.test", "name": "Remote", "role_id": "role-member",
+                 "expires_at": "9999999999999", "accepted": False},
+                {"id": "cc-invite-2", "email": "already-accepted@x.test", "name": "", "role_id": "role-member",
+                 "expires_at": "9999999999999", "accepted": True},
+            ]
+        )
+        client.get_partner_roles = AsyncMock(
+            return_value=[{"id": "role-member", "hierarchy": 4, "is_active": True}]
+        )
+
+        with _patched_env(True), _patched_client(client):
+            invites = await service.list_invites(_owner_principal(owner))
+
+        emails = {i.email for i in invites}
+        assert emails == {"local@x.test", "remote@x.test"}  # accepted remote invite excluded
+
+    async def test_degrades_to_local_only_on_console_core_error(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        owner = await _owner_with_partner(store)
+
+        client = AsyncMock()
+        client.list_invites = AsyncMock(side_effect=_rpc_error(StatusCode.INTERNAL))
+
+        with _patched_env(True), _patched_client(client):
+            invites = await service.list_invites(_owner_principal(owner))  # does not raise
+
+        assert invites == []
+
+    async def test_stays_local_only_when_caller_unmatched(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        owner = User(user_id="usr_owner3", email="owner3@x.test", name="Owner", password_hash="x", role="owner")
+        await store.save_user(owner)
+
+        client = AsyncMock()
+        with _patched_env(True), _patched_client(client):
+            await service.list_invites(_owner_principal(owner))
+
+        client.list_invites.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+class TestDeleteInviteDelegation:
+    async def test_deletes_local_invite_without_calling_console_core(self):
+        from datetime import timedelta
+        from voiceai.common.datetime_utils import utc_now
+        from voiceai.modules.auth import constants as C
+        from voiceai.modules.auth.models.invite import Invite
+        from voiceai.modules.auth.static_methods import new_token, token_hash
+
+        store = FakeAuthStore()
+        service = _make_service(store)
+        owner = await _owner_with_partner(store)
+        local_invite = Invite(
+            invite_id="inv_local1",
+            email="local@x.test",
+            name="Local",
+            role="member",
+            org_id=owner.org_id,
+            token_hash=token_hash(new_token()),
+            expires_at=utc_now() + timedelta(seconds=C.INVITE_TTL_S),
+        )
+        await store.save_invite(local_invite)
+
+        client = AsyncMock()
+        with _patched_env(True), _patched_client(client):
+            await service.delete_invite(_owner_principal(owner), "inv_local1")
+
+        assert "inv_local1" not in store.invites
+        client.revoke_invite.assert_not_awaited()
+
+    async def test_delegates_when_no_local_match(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        owner = await _owner_with_partner(store)
+
+        client = AsyncMock()
+        client.revoke_invite = AsyncMock(return_value="Invite revoked successfully")
+
+        with _patched_env(True), _patched_client(client):
+            await service.delete_invite(_owner_principal(owner), "cc-invite-1")
+
+        client.revoke_invite.assert_awaited_once_with(acting_user_id=owner.user_id, invite_id="cc-invite-1")
+
+    async def test_not_found_anywhere_raises_auth_not_found(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        owner = await _owner_with_partner(store)
+
+        client = AsyncMock()
+        client.revoke_invite = AsyncMock(side_effect=_rpc_error(StatusCode.NOT_FOUND))
+
+        with _patched_env(True), _patched_client(client):
+            with pytest.raises(AuthNotFoundError):
+                await service.delete_invite(_owner_principal(owner), "cc-invite-missing")
+
+    async def test_stays_local_only_when_caller_unmatched_and_raises_not_found(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        owner = User(user_id="usr_owner4", email="owner4@x.test", name="Owner", password_hash="x", role="owner")
+        await store.save_user(owner)
+
+        client = AsyncMock()
+        with _patched_env(True), _patched_client(client):
+            with pytest.raises(AuthNotFoundError):
+                await service.delete_invite(_owner_principal(owner), "whatever-id")
+
+        client.revoke_invite.assert_not_awaited()
