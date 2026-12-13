@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package user;
+
+// Trimmed to the RPCs voiceai actually calls on console-core's UserService
+// (console-core's own user.proto has a larger surface this doesn't vendor).
+service UserService {
+    // RPC to change a user's role. Requires acting_user_id to hold the
+    // console:update_user permission.
+    rpc UpdateUserRole (UpdateUserRoleRequest) returns (UpdateUserRoleResponse);
+
+    // RPC to soft-delete a user. Requires acting_user_id to hold the
+    // console:delete_user permission.
+    rpc DeleteUser (DeleteUserRequest) returns (DeleteUserResponse);
+}
+
+message UpdateUserRoleRequest {
+    string acting_user_id = 1;
+    string user_id = 2;
+    string role_id = 3;
+}
+
+message UpdateUserRoleResponse {
+    string user_id = 1;
+    string role_id = 2;
+    string message = 3;
+}
+
+message DeleteUserRequest {
+    string acting_user_id = 1;
+    string user_id = 2;
+}
+
+message DeleteUserResponse {
+    string message = 1;
+}

@@ -353,7 +353,7 @@ async def delete_invite(invite_id: str, principal: PrincipalDep, service: Servic
 async def accept_invite(payload: AcceptInviteRequest, service: ServiceDep, env: EnvDep) -> JSONResponse:
     """Redeem an invite token into a user plus a first token pair."""
     try:
-        user, tokens = await service.accept_invite(payload.token, payload.name, payload.password)
+        user, tokens = await service.accept_invite(payload.token, payload.name, payload.password, payload.phone_number)
     except AppError as exc:
         return _to_http(exc)
     result = success_response(

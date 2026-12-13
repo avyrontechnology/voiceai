@@ -69,6 +69,35 @@ service AuthService {
     rpc GetCitiesByNames    (GetCitiesByNamesRequest)    returns (GetCitiesByNamesResponse);
     rpc GetAllRoles (GetAllRolesRequest) returns (GetAllRolesResponse);
 
+    // RPC to create a new console-core user. Wraps AuthService.sing_up —
+    // same public self-serve-signup semantics as console-core's HTTP
+    // /do_signup route (no acting-caller permission check).
+    rpc CreateUser (CreateUserRequest) returns (CreateUserResponse);
+
+    // RPC to reset a user's password. Requires acting_user_id to hold the
+    // console:reset_password permission.
+    rpc ResetPassword (ResetPasswordRpcRequest) returns (ResetPasswordRpcResponse);
+
+    // RPC to list a partner's own role catalog (for a role picker).
+    rpc GetPartnerRoles (GetPartnerRolesRequest) returns (GetPartnerRolesResponse);
+
+    // RPC to create a pending invite for a partner. Requires acting_user_id
+    // to hold the console:update_user permission.
+    rpc CreateInvite (CreateInviteRequest) returns (CreateInviteResponse);
+
+    // RPC to redeem an invite token and create the invited user. No
+    // acting-caller permission check: the token itself is the
+    // authorization.
+    rpc AcceptInvite (AcceptInviteRequest) returns (AcceptInviteResponse);
+
+    // RPC to list a partner's pending/accepted invites. Requires
+    // acting_user_id to hold the console:update_user permission.
+    rpc ListInvites (ListInvitesRequest) returns (ListInvitesResponse);
+
+    // RPC to revoke a pending invite. Requires acting_user_id to hold the
+    // console:update_user permission.
+    rpc RevokeInvite (RevokeInviteRequest) returns (RevokeInviteResponse);
+
 }
 
 //  service for get partner meta data definitions
@@ -589,4 +618,97 @@ message RoleDetail {
 message GetAllRolesResponse {
     string              message = 1;
     repeated RoleDetail roles   = 2;
+}
+
+message CreateUserRequest {
+    string name = 1;
+    string email = 2;
+    string phone_number = 3;
+    string password = 4;
+    string partner_id = 5;
+    string role_id = 6;    // optional
+    string parent_id = 7;  // optional
+}
+
+message CreateUserResponse {
+    string user_id = 1;
+    string name = 2;
+    string email = 3;
+    string partner_id = 4;
+    string role_id = 5;
+}
+
+message ResetPasswordRpcRequest {
+    string acting_user_id = 1;
+    string email = 2;
+    string current_password = 3;
+    string new_password = 4;
+}
+
+message ResetPasswordRpcResponse {
+    string message = 1;
+}
+
+message GetPartnerRolesRequest {
+    string partner_id = 1;
+}
+
+message GetPartnerRolesResponse {
+    string              message = 1;
+    repeated RoleDetail roles   = 2;
+}
+
+message CreateInviteRequest {
+    string acting_user_id = 1;
+    string email = 2;
+    string name = 3;    // optional
+    string role_id = 4;
+}
+
+message CreateInviteResponse {
+    string invite_id = 1;
+    string email = 2;
+    string token = 3;
+    string expires_at = 4;
+}
+
+message AcceptInviteRequest {
+    string token = 1;
+    string name = 2;    // optional
+    string password = 3;
+    string phone_number = 4;
+}
+
+message AcceptInviteResponse {
+    string user_id = 1;
+    string name = 2;
+    string email = 3;
+    string partner_id = 4;
+    string role_id = 5;
+}
+
+message ListInvitesRequest {
+    string acting_user_id = 1;
+}
+
+message InviteDetail {
+    string id = 1;
+    string email = 2;
+    string name = 3;
+    string role_id = 4;
+    string expires_at = 5;
+    bool accepted = 6;
+}
+
+message ListInvitesResponse {
+    repeated InviteDetail invites = 1;
+}
+
+message RevokeInviteRequest {
+    string acting_user_id = 1;
+    string invite_id = 2;
+}
+
+message RevokeInviteResponse {
+    string message = 1;
 }

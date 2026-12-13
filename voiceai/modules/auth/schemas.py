@@ -51,6 +51,10 @@ class AuthContract:
         token: str = Field(..., min_length=1)
         name: str | None = Field(None, min_length=1)
         password: str = Field(..., min_length=8, max_length=128)
+        #: Only required when the invite is redeemed via console-core
+        #: delegation (console-core's user record requires one); unused by
+        #: a purely local invite.
+        phone_number: str | None = Field(None, min_length=1)
 
     class SetRoleRequest(BaseModel):
         """Role-change body."""

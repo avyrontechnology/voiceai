@@ -42,7 +42,12 @@ MODULE: ModuleDef = ModuleDef(
     # (console_identity.py's _api_key_principal, tests) measured at 8219;
     # headroom left for the migration's remaining phases, which land in
     # this same module.
-    max_lines=8350,
+    # Raised again from 8350: Phase B of the console-core write-RPC
+    # migration (service_admin.py's invite/accept_invite/set_user_role/
+    # delete_user/change_password delegation, plus tests) measured at
+    # 8898; small headroom left for Phase C (talko) if it ever touches
+    # this module.
+    max_lines=9000,
 )
 
 __all__ = [
