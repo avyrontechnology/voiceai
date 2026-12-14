@@ -25,6 +25,7 @@ from typing import Optional, TYPE_CHECKING
 
 from fastapi import Depends, HTTPException, Request
 
+from voiceai.common.constants import PRINCIPAL_STATE_ATTR
 from voiceai.common.errors import ConfigurationError
 from voiceai.core.app_factory import platform_store_of
 from voiceai.helpers.logger_config import configure_logger
@@ -122,12 +123,35 @@ async def _principal_from_api_key(store: MemoryStore, secret: str) -> Optional[P
     )
 
 
-async def get_principal(request: Request, store: MemoryStore = Depends(get_store)) -> Principal:
-    """Resolve the caller from session cookie, else Bearer API key. 401 if neither.
+def _request_principal(request: Request) -> Optional[Principal]:
+    """The principal `ConsoleAuthMiddleware` already resolved for this request, if any.
 
-    Both paths are single indexed reads on the platform store, which in the single
-    app persists through the greenfield auth store (spec 0048): no scan, no Redis.
+    Mirrors `voiceai.modules.auth.controller.request_principal` — duplicated
+    rather than imported, since that module sits at the controller layer and
+    importing it here would cross the same core/module boundary
+    `ConsoleAuthMiddleware` itself deliberately avoids.
     """
+    principal = getattr(request.state, PRINCIPAL_STATE_ATTR, None)
+    return principal if isinstance(principal, Principal) else None
+
+
+async def get_principal(request: Request, store: MemoryStore = Depends(get_store)) -> Principal:
+    """Resolve the caller: the middleware-stashed principal, else session cookie
+    or Bearer API key read straight off the platform store. 401 if none resolve.
+
+    `ConsoleAuthMiddleware` is the sole, unconditional identity middleware (see
+    `core/app_factory.py`) and already ran `ConsolePrincipalResolver` — local
+    AuthService first, console-core second — for every request before any route
+    handler sees it, so this is the common path in production. The local lookup
+    below only matters for a stack that mounts these routers without that
+    middleware (e.g. `tests/arch/platform/test_principal.py`'s isolated app) —
+    this used to be the ONLY resolution path, bypassing console delegation
+    entirely for every console-managed user hitting a platform route (Wave 2
+    item 3, console-core migration plan).
+    """
+    principal = _request_principal(request)
+    if principal is not None:
+        return principal
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         principal = await _principal_from_session(store, token)
