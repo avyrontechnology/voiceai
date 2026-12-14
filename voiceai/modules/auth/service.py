@@ -203,7 +203,13 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
             user.user_id, user.org_id, ttl_s=C.SESSION_TTL_S, tenant_id=user.tenant_id
         )
         access, refresh = await self._tokens.mint_jwt_pair(user)
-        await self.audit("signup", user_id=user.user_id, email=user.email, detail="first user (owner)")
+        await self.audit(
+            "signup",
+            user_id=user.user_id,
+            email=user.email,
+            detail="first user (owner)",
+            tenant_id=user.tenant_id or user.org_id,
+        )
         return user, SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
 
     async def login(self, email: str, password: str, remember: bool, *, client_ip: str) -> tuple[User, SessionTokens]:
@@ -262,7 +268,9 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                     access, refresh = await self._tokens.mint_jwt_pair(user)
                     user.last_login_at = utc_now()
                     await self._store.save_user(user)
-                    await self.audit("login", user_id=user.user_id, email=user.email)
+                    await self.audit(
+                        "login", user_id=user.user_id, email=user.email, tenant_id=user.tenant_id or user.org_id
+                    )
                     return user, SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
             except Exception as exc:
                 # gRPC failed - fall through to local auth
@@ -279,7 +287,7 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
         access, refresh = await self._tokens.mint_jwt_pair(user)
         user.last_login_at = utc_now()
         await self._store.save_user(user)
-        await self.audit("login", user_id=user.user_id, email=user.email)
+        await self.audit("login", user_id=user.user_id, email=user.email, tenant_id=user.tenant_id or user.org_id)
         return user, SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
 
     async def refresh(self, refresh_token: str | None, *, client_ip: str) -> tuple[User, SessionTokens]:
@@ -311,14 +319,18 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
         if not user or user.disabled or self._version_of(user) != row.token_version:
             if user is not None:
                 await self._quarantine_user(user)
-            await self.audit("refresh_reuse_detected", user_id=row.user_id)
+            await self.audit(
+                "refresh_reuse_detected",
+                user_id=row.user_id,
+                tenant_id=(user.tenant_id or user.org_id) if user is not None else None,
+            )
             raise InvalidCredentialsError("Session expired, sign in again")
         await self._store.delete_session(row.token_hash)
         legacy = await self._new_session(
             user.user_id, user.org_id, ttl_s=C.SESSION_TTL_S, tenant_id=user.tenant_id
         )
         access, refresh = await self._tokens.mint_jwt_pair(user)
-        await self.audit("refresh", user_id=user.user_id, email=user.email)
+        await self.audit("refresh", user_id=user.user_id, email=user.email, tenant_id=user.tenant_id or user.org_id)
         return user, SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
 
     async def _quarantine_user(self, user: User) -> None:
@@ -372,7 +384,9 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                 )
             )
         if principal is not None and principal.user_id:
-            await self.audit("logout", user_id=principal.user_id, email=principal.email)
+            await self.audit(
+                "logout", user_id=principal.user_id, email=principal.email, tenant_id=principal.tenant_id
+            )
 
     async def authenticate(self, session_token: str | None, authorization: str | None) -> Principal:
         """Resolve session-cookie-then-bearer credentials to a principal.

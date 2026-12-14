@@ -298,23 +298,21 @@ class AuthServiceBase:
         user_id: str | None = None,
         email: str | None = None,
         detail: str | None = None,
+        tenant_id: str | None = None,
     ) -> None:
         """Append one audit row stamped with the subject's tenant; NEVER fails the op.
 
-        The stamp is the subject's `tenant_id`, falling back to its `org_id`
-        for pre-identity rows — exactly what the spec-0020 backfill derives
-        for the same row, so pre-migration events stay readable under both the
-        old org reads and the new tenant reads, and the spec-0040 rewrite
-        converts both sides to hex together. Post-migration rows always carry
-        hex, so the fallback never fires there. Anonymous events (no subject)
-        stay unstamped and hidden, as before.
+        `tenant_id` is the caller's to supply — every call site already holds
+        the `User` row or `Principal` it just resolved, so re-fetching here
+        (the original design) was a redundant lookup on every single audit
+        write, local or console-delegated. For a `User` row, pass
+        `user.tenant_id or user.org_id` — the fallback that used to live
+        here, for pre-identity rows (spec 0020, M1b backfills `tenant_id`
+        from `org_id`); a `Principal` never needs the fallback, since it's
+        always populated (defaults to `"system"`). Anonymous events (no
+        subject) stay unstamped and hidden, as before.
         """
         try:
-            tenant_id: str | None = None
-            if user_id is not None:
-                subject = await self._store.get_user(user_id)
-                if subject is not None:
-                    tenant_id = subject.tenant_id or subject.org_id
             await self._store.add_auth_event(
                 AuthEvent(
                     event_id=new_id("evt"),

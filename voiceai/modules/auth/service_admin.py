@@ -126,7 +126,11 @@ class AuthAdminMixin(AuthServiceBase):
                     raise InvalidRequestError("Could not create invite in console-core") from exc
 
                 await self.audit(
-                    "invite", user_id=principal.user_id, email=principal.email, detail=f"{normalized_email} as {role}"
+                    "invite",
+                    user_id=principal.user_id,
+                    email=principal.email,
+                    detail=f"{normalized_email} as {role}",
+                    tenant_id=principal.tenant_id,
                 )
                 # Transient — not saved locally. console-core's invite_id is
                 # the real id here; list_invites/delete_invite address it
@@ -162,6 +166,7 @@ class AuthAdminMixin(AuthServiceBase):
             user_id=principal.user_id,
             email=principal.email,
             detail=f"{invite.email} as {invite.role}",
+            tenant_id=principal.tenant_id,
         )
         return invite, token
 
@@ -226,7 +231,13 @@ class AuthAdminMixin(AuthServiceBase):
                 user.user_id, user.org_id, ttl_s=C.SESSION_TTL_S, tenant_id=user.tenant_id
             )
             access, refresh = await self._new_jwt_pair(user)
-            await self.audit("invite_accepted", user_id=user.user_id, email=user.email, detail=f"as {user.role}")
+            await self.audit(
+                "invite_accepted",
+                user_id=user.user_id,
+                email=user.email,
+                detail=f"as {user.role}",
+                tenant_id=user.tenant_id or user.org_id,
+            )
             return user, SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
 
         live: Invite = ensure_invite_valid(matched)
@@ -265,7 +276,13 @@ class AuthAdminMixin(AuthServiceBase):
             user.user_id, user.org_id, ttl_s=C.SESSION_TTL_S, tenant_id=user.tenant_id
         )
         access, refresh = await self._new_jwt_pair(user)
-        await self.audit("invite_accepted", user_id=user.user_id, email=user.email, detail=f"as {user.role}")
+        await self.audit(
+            "invite_accepted",
+            user_id=user.user_id,
+            email=user.email,
+            detail=f"as {user.role}",
+            tenant_id=user.tenant_id or user.org_id,
+        )
         return user, SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
 
     async def list_invites(self, principal: Principal) -> list[Invite]:
@@ -350,7 +367,13 @@ class AuthAdminMixin(AuthServiceBase):
         if invite is not None:
             self._ensure_same_org(invite.org_id, principal, "Invite")
             await self._store.delete_invite(invite_id)
-            await self.audit("invite_revoked", user_id=principal.user_id, email=principal.email, detail=invite_id)
+            await self.audit(
+                "invite_revoked",
+                user_id=principal.user_id,
+                email=principal.email,
+                detail=invite_id,
+                tenant_id=principal.tenant_id,
+            )
             return
 
         if get_environment().talko_central_login:
@@ -369,7 +392,11 @@ class AuthAdminMixin(AuthServiceBase):
                         raise AuthNotFoundError("Invite not found") from exc
                     raise InvalidRequestError("Could not revoke invite in console-core") from exc
                 await self.audit(
-                    "invite_revoked", user_id=principal.user_id, email=principal.email, detail=invite_id
+                    "invite_revoked",
+                    user_id=principal.user_id,
+                    email=principal.email,
+                    detail=invite_id,
+                    tenant_id=principal.tenant_id,
                 )
                 return
 
@@ -454,6 +481,7 @@ class AuthAdminMixin(AuthServiceBase):
             user_id=actor.user_id,
             email=actor.email,
             detail=f"{target.email} -> {role}",
+            tenant_id=actor.tenant_id or actor.org_id,
         )
         return target
 
@@ -498,7 +526,13 @@ class AuthAdminMixin(AuthServiceBase):
 
         await self._store.delete_user_sessions(target_id)
         await self._store.delete_user(target_id)
-        await self.audit("user_deleted", user_id=actor.user_id, email=actor.email, detail=target.email)
+        await self.audit(
+            "user_deleted",
+            user_id=actor.user_id,
+            email=actor.email,
+            detail=target.email,
+            tenant_id=actor.tenant_id or actor.org_id,
+        )
 
     async def change_password(
         self,
@@ -565,7 +599,9 @@ class AuthAdminMixin(AuthServiceBase):
             user.user_id, user.org_id, ttl_s=C.SESSION_TTL_S, tenant_id=user.tenant_id
         )
         access, refresh = await self._new_jwt_pair(user)
-        await self.audit("password_change", user_id=user.user_id, email=user.email)
+        await self.audit(
+            "password_change", user_id=user.user_id, email=user.email, tenant_id=user.tenant_id or user.org_id
+        )
         return SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
 
     async def auth_events(self, principal: Principal) -> list[AuthEvent]:

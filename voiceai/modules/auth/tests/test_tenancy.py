@@ -143,8 +143,10 @@ async def test_invites_list_and_delete_stay_inside_the_org() -> None:
 async def test_audit_rows_carry_the_subjects_tenant_and_reads_filter() -> None:
     """Audit writes stamp the tenant; admin reads see only their org's rows."""
     service, store, acme, globex = await _two_orgs()
-    await service.audit("login", user_id=acme.user_id, email=acme.email)
-    await service.audit("login", user_id=globex.user_id, email=globex.email)
+    await service.audit("login", user_id=acme.user_id, email=acme.email, tenant_id=acme.tenant_id or acme.org_id)
+    await service.audit(
+        "login", user_id=globex.user_id, email=globex.email, tenant_id=globex.tenant_id or globex.org_id
+    )
     await service.audit("login_failed", email="nobody@x.test")
 
     assert [e.tenant_id for e in store.events[-3:]] == ["a" * 24, "b" * 24, None]

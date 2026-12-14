@@ -130,6 +130,7 @@ async def voice_chat(
         user_id=principal.user_id,
         email=principal.email,
         detail=agent_id,
+        tenant_id=principal.tenant_id,
     )
     context = TenantContext(
         tenant_id=principal.tenant_id,
@@ -177,6 +178,7 @@ async def voice_chat(
                 user_id=principal.user_id,
                 email=principal.email,
                 detail=agent_id,
+                tenant_id=principal.tenant_id,
             )
             try:
                 await websocket.close()
@@ -207,6 +209,7 @@ async def place_call(
         user_id=principal.user_id,
         email=principal.email,
         detail=placed.execution_id,
+        tenant_id=principal.tenant_id,
     )
     return success_response(placed.model_dump(mode="json"), status_code=202)
 
