@@ -557,10 +557,10 @@ async def test_console_resolved_principal_with_no_local_user_row_can_still_use_a
     """The actual bug Phase 6 fixes: a console-core principal has no local `User` at all.
 
     Before this fix, redeem_ticket's User re-fetch meant every console-
-    delegated caller's voice call would be silently denied the moment
-    CONSOLE_AUTH_ENABLED went on — there's no local row to find by a
-    console-core partner uuid. `console_id` here is never written to
-    `store`'s users at all, proving redeem doesn't need one to exist.
+    delegated caller's voice call would be silently denied — there's no
+    local row to find by a console-core partner uuid. `console_id` here
+    is never written to `store`'s users at all, proving redeem doesn't
+    need one to exist.
     """
     store = FakeAuthStore()
     service = _make_service(store, _JWT)

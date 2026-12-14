@@ -99,3 +99,13 @@ def get_wallet_service_client() -> WalletServiceClient:
     if _wallet_service_client is None:
         _wallet_service_client = WalletServiceClient()
     return _wallet_service_client
+
+
+def reset_wallet_service_client() -> None:
+    """Drop the cached singleton. Exists for tests: its gRPC channel binds to
+    whichever asyncio event loop is running at construction time, and
+    pytest-asyncio gives each test function a fresh one — reusing the
+    channel across tests raises ``RuntimeError: Event loop is closed``.
+    """
+    global _wallet_service_client
+    _wallet_service_client = None

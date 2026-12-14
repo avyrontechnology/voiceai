@@ -92,3 +92,13 @@ def get_talko_partner_telephony_client() -> TalkoPartnerTelephonyClient:
     if _talko_partner_telephony_client is None:
         _talko_partner_telephony_client = TalkoPartnerTelephonyClient()
     return _talko_partner_telephony_client
+
+
+def reset_talko_partner_telephony_client() -> None:
+    """Drop the cached singleton. Exists for tests: its gRPC channel binds to
+    whichever asyncio event loop is running at construction time, and
+    pytest-asyncio gives each test function a fresh one — reusing the
+    channel across tests raises ``RuntimeError: Event loop is closed``.
+    """
+    global _talko_partner_telephony_client
+    _talko_partner_telephony_client = None

@@ -18,4 +18,5 @@ from tests.arch.conftest import (  # noqa: F401 — re-exported for repo-wide fi
     container_override,
     failing_redis,
     fake_redis,
+    reset_grpc_client_singletons,
 )

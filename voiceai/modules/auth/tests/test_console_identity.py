@@ -261,9 +261,10 @@ class TestApiKeyResolution:
 class FakeLocalResolver:
     """Stands in for AuthService's resolve_caller(session_token, authorization)."""
 
-    def __init__(self, *, principal=None, raise_on_call=None):
+    def __init__(self, *, principal=None, raise_on_call=None, owns_jwt_signature=False):
         self._principal = principal
         self._raise_on_call = raise_on_call
+        self._owns_jwt_signature = owns_jwt_signature
         self.calls: list[tuple[str | None, str | None]] = []
 
     async def resolve_caller(self, session_token, authorization):
@@ -271,6 +272,9 @@ class FakeLocalResolver:
         if self._raise_on_call:
             raise self._raise_on_call
         return self._principal
+
+    async def owns_bearer_jwt_signature(self, authorization):
+        return self._owns_jwt_signature
 
 
 @pytest.mark.asyncio
@@ -324,6 +328,23 @@ class TestLocalFallback:
         assert principal.user_id == "u-3"
         assert local.calls == [(None, "Bearer console.issued.jwt")]
         assert len(auth_client.validate_calls) == 1
+
+    async def test_a_revoked_local_jwt_never_falls_back_to_console(self):
+        """Unmistakably ours (signature verifies) but currently invalid (e.g.
+        revoked after logout) is a final verdict — retrying console-core
+        would turn a clean 401 into a 500 on any console-core outage."""
+        local = FakeLocalResolver(principal=None, owns_jwt_signature=True)
+        auth_client = FakeAuthClient(
+            validate_result={"user_id": "u-4", "partner_id": "p-4", "is_active": True},
+            roles_result={"hierarchy": 1},
+        )
+        resolver = ConsolePrincipalResolver(auth_client, local_resolver=local)
+
+        context, principal = await resolver.resolve_request_identity(None, "Bearer revoked.local.jwt", "req-1")
+
+        assert context is None
+        assert principal is None
+        assert auth_client.validate_calls == []
 
     async def test_anonymous_when_neither_local_nor_console_recognize_it(self):
         local = FakeLocalResolver(principal=None)

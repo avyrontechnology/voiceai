@@ -6,7 +6,7 @@ task with transcriber+synthesizer+`llm_agent` blocks AND an LLM-only chat task):
 the minted session. Denial pins: a voice-only agent posts 400 (channel
 mismatch); a foreign-tenant hybrid id 404s with the unknown-agent code; a
 session minted for another agent 404s against the hybrid (confused-deputy
-guard). Factory app + httpx + scripted tenant_resolver + FakeSessions /
+guard). Factory app + httpx + scripted console_identity_resolver + FakeSessions /
 FakeDefinitions doubles (chat test_controller precedent). Principals carry an
 explicit 24-hex `tenant_id` (hand-built Principal defaults to `"system"`) —
 the voice leg file mirrors this with the same `TENANT_HEX` literal, pinning
@@ -148,7 +148,7 @@ def _client(records: dict[str, dict[str, Any]]) -> tuple[AsyncClient, FakeSessio
             _principal(),
         )
 
-    container.tenant_resolver.override(providers.Factory(lambda: _resolve))
+    container.console_identity_resolver.override(providers.Factory(lambda: _resolve))
     container.wire(modules=["voiceai.modules.chat.controller"])
     app = create_app(env=env, container=container, modules=[chat_module.MODULE])
     return AsyncClient(transport=ASGITransport(app=app), base_url=BASE), store

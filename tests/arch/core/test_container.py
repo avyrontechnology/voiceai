@@ -147,8 +147,16 @@ class TestBuildContainer:
         assert isinstance(client, redis_asyncio.Redis)
         await aclose_container(container)  # constructing a client opens no socket; closing must not either
 
-    def test_every_module_service_resolves_offline(self, arch_environment: Environment) -> None:
-        """The whole service graph composes without network, redis, or mongo."""
+    async def test_every_module_service_resolves_offline(self, arch_environment: Environment) -> None:
+        """The whole service graph composes without network, redis, or mongo.
+
+        async: wallet_service() now always builds a console gRPC client
+        (Phase D cutover), whose channel construction needs a running
+        event loop — same as every other service resolved here that
+        touches gRPC. Production always resolves these inside the app's
+        own event loop, so this is a test-only adjustment, not a real
+        offline-composition regression.
+        """
         from voiceai.common.tenancy import SYSTEM_TENANT_ID, TenantContext, bind_tenant
         from voiceai.modules.agents.service import AgentService
         from voiceai.modules.auth.service import AuthService
@@ -169,23 +177,12 @@ class TestBuildContainer:
             assert isinstance(container.voice_call_service(), VoiceCallService)
             assert isinstance(container.wallet_service(), WalletService)
 
-    def test_wallet_service_has_no_console_client_by_default(self, arch_environment: Environment) -> None:
-        """CONSOLE_AUTH_ENABLED off (the default): wallet stays local-only."""
-        from voiceai.common.tenancy import SYSTEM_TENANT_ID, TenantContext, bind_tenant
-
-        container = build_container(arch_environment)
-        with bind_tenant(TenantContext(tenant_id=SYSTEM_TENANT_ID, request_id="composition")):
-            assert container.wallet_service()._console_wallet_client is None
-
-    async def test_wallet_service_gets_a_console_client_when_auth_migration_is_on(
-        self, arch_environment: Environment
-    ) -> None:
-        """Phase 5: the wallet cutover piggybacks on CONSOLE_AUTH_ENABLED, not a flag of its own."""
+    async def test_wallet_service_always_gets_a_console_client(self, arch_environment: Environment) -> None:
+        """Phase 5: unconditional as of the Phase D cutover, not gated by a flag."""
         from voiceai.common.tenancy import SYSTEM_TENANT_ID, TenantContext, bind_tenant
         from voiceai.modules.wallet.adapters.console_grpc import WalletServiceClient
 
-        env = arch_environment.model_copy(update={"console_auth_enabled": True})
-        container = build_container(env)
+        container = build_container(arch_environment)
         with bind_tenant(TenantContext(tenant_id=SYSTEM_TENANT_ID, request_id="composition")):
             assert isinstance(container.wallet_service()._console_wallet_client, WalletServiceClient)
 

@@ -33,14 +33,22 @@ class FakeConsoleWalletClient:
 
 
 def _service() -> WalletService:
-    """Build the service over fresh in-memory collections."""
+    """Build the service over fresh in-memory collections.
+
+    ``console_wallet_client`` is now required (``get_wallet()`` always
+    delegates to console-core as of the Phase D cutover) — a
+    ``FakeConsoleWalletClient`` with no wallets is enough for the tests
+    using this helper, which exercise top-up/ledger/templates, not balance
+    delegation itself (that's ``TestConsoleWalletBalance``).
+    """
     database = InMemoryDatabase()
     return WalletService(
         MongoWalletRepository(
             InMemoryRepository(database, Collections.WALLETS, Wallet),
             InMemoryRepository(database, Collections.LEDGER, LedgerEntry),
             InMemoryRepository(database, Collections.AGENT_TEMPLATES, StoredTemplate),
-        )
+        ),
+        FakeConsoleWalletClient(),
     )
 
 
@@ -59,22 +67,15 @@ async def _service_with_templates() -> WalletService:
             InMemoryRepository(database, Collections.WALLETS, Wallet),
             InMemoryRepository(database, Collections.LEDGER, LedgerEntry),
             templates,
-        )
+        ),
+        FakeConsoleWalletClient(),
     )
-
-
-async def test_get_wallet_creates_the_singleton() -> None:
-    """First read materializes the zero-balance singleton."""
-    wallet = await _service().get_wallet()
-
-    assert wallet.balance_credits == 0.0
-    assert wallet.currency == "credits"
 
 
 async def test_topup_adds_balance_records_ledger_and_touches() -> None:
     """Top-up math, ledger row, and audit stamp land together."""
     service = _service()
-    before = await service.get_wallet()
+    before = await service._repository.get_wallet()  # local singleton; get_wallet() now always reads console-core
 
     wallet = await service.topup_wallet(WalletContract.TopUpRequest(amount_credits=25.0, reason="test"))
 
@@ -119,13 +120,8 @@ async def test_templates_list_get_import_and_404() -> None:
 
 
 class TestConsoleWalletBalance:
-    """Phase 5 of the console-core migration: balance reads delegate when wired."""
-
-    async def test_no_console_client_uses_local_singleton(self) -> None:
-        """Unset console_wallet_client (the default): behaves exactly as before."""
-        wallet = await _service().get_wallet()
-        assert wallet.balance_credits == 0.0
-        assert wallet.currency == "credits"
+    """Phase 5 of the console-core migration: balance reads always delegate
+    to console-core (unconditional as of the Phase D cutover)."""
 
     async def test_console_client_wired_reads_console_balance(self) -> None:
         console_client = FakeConsoleWalletClient(

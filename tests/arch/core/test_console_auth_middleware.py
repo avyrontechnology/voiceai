@@ -1,4 +1,5 @@
-"""Tenant middleware: credential → context binding behind the real app (spec 0020, M1b)."""
+"""ConsoleAuthMiddleware: credential → context binding behind the real app
+(spec 0020, M1b) — the sole identity middleware as of the Phase D cutover."""
 
 from __future__ import annotations
 
@@ -53,9 +54,9 @@ def tenant_app(arch_environment: Environment) -> FastAPI:
 
 
 def _override_resolver(app: FastAPI, resolver: Callable[..., Any]) -> None:
-    """Point the app container's tenant resolver at a test double."""
+    """Point the app container's identity resolver at a test double."""
     container = app.state.container
-    container.tenant_resolver.override(providers.Factory(lambda: resolver))
+    container.console_identity_resolver.override(providers.Factory(lambda: resolver))
 
 
 def _acme_pair(request_id: str) -> tuple[TenantContext, Principal]:

@@ -5,9 +5,9 @@ The app is the production factory serving only `chat.MODULE` (the catalog
 overridden in — the real `ChatService` over the real `ChatSessionsRepository`
 on an in-memory database plus a scripted definitions double, so every pin
 below runs the real controller, the real service, the real repository, and
-the real tenant middleware end to end. Auth rides the
-middleware seam (voice-test precedent): the container `tenant_resolver` is
-overridden with a scripted resolver, so "with credentials" binds the acme
+the real identity middleware end to end. Auth rides the
+middleware seam (voice-test precedent): the container `console_identity_resolver`
+is overridden with a scripted resolver, so "with credentials" binds the acme
 tenant and stashes the principal, while "without" binds anonymous and the
 auth-service double answers 401. The doubles are tenant-agnostic dicts, so
 pre-building them outside any request pins no tenant. The controller uses
@@ -155,7 +155,7 @@ def _client(
             _principal(),
         )
 
-    container.tenant_resolver.override(providers.Factory(lambda: _resolve))
+    container.console_identity_resolver.override(providers.Factory(lambda: _resolve))
     container.wire(modules=["voiceai.modules.chat.controller"])
     app = create_app(env=env, container=container, modules=[chat_module.MODULE])
     return AsyncClient(transport=ASGITransport(app=app), base_url=BASE), store, complete

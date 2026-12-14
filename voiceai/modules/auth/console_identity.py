@@ -4,13 +4,14 @@ migration — see ``.claude/plans/merry-dancing-giraffe.md``).
 ``ConsolePrincipalResolver.resolve_request_identity`` matches
 ``AuthService.resolve_request_identity``'s exact contract — ``(session_token,
 authorization, request_id) -> (TenantContext | None, Principal | None)``,
-both ``None`` for anonymous callers — so ``ConsoleAuthMiddleware`` can be a
-drop-in alternative to ``TenantMiddleware``, selected once at app-build time
-by the ``CONSOLE_AUTH_ENABLED`` flag (never both registered at once: this is
-a full swap of the identity pipeline, not an overlay).
+both ``None`` for anonymous callers. ``ConsoleAuthMiddleware`` is the sole
+identity middleware as of the Phase D cutover — the ``TenantMiddleware``
+alternative it once swapped against (gated by ``CONSOLE_AUTH_ENABLED``) was
+removed once this resolver gained the local-fallback below, which made the
+split unnecessary.
 
-**Combined local + console resolution (found while scoping the
-``CONSOLE_AUTH_ENABLED`` cutover — see the plan file's Wave 2 section).**
+**Combined local + console resolution (found while scoping the Phase D
+cutover — see the plan file's Wave 1/2 sections).**
 This resolver was originally bearer-only and ignored ``session_token``
 outright, on the assumption that once it became the sole identity
 middleware, nothing would need local resolution any more. That assumption
@@ -26,9 +27,15 @@ So this resolver now tries the injected local ``AuthService`` first
 (cheap, no network — and the *only* way a session cookie can ever
 resolve, since console-delegated auth has no cookie concept at all),
 falling back to console-core only when local resolution doesn't recognize
-the credential at all (``None`` — a bad/expired local credential already
-collapses to that same ``None``, costing one harmless wasted round-trip
-in that case, not a correctness problem). This covers both directions:
+the credential at all. A bad/expired/unknown credential also collapses to
+that same ``None`` from local, so most of the time this is one harmless
+wasted round-trip, not a correctness problem — *except* for a JWT-shaped
+bearer secret whose signature verifies as unmistakably ours (one of
+voiceai's own tokens, just now revoked/disabled/version-stale): that
+``None`` is a final verdict, not "unrecognized," so it is never retried
+against console-core (``_locally_signed_but_invalid`` below) — otherwise
+a console-core outage would turn a clean 401 for, say, a just-logged-out
+token into a 500. This covers both directions:
 tokens voiceai itself minted (via local login, whether or not that login
 delegated to console-core for the password check), and tokens issued
 directly by console-core for a caller that never went through voiceai's
@@ -137,6 +144,13 @@ class ConsolePrincipalResolver:
             principal = await self._local.resolve_caller(session_token, authorization)
             if principal is not None:
                 return principal
+            # A JWT-shaped bearer secret that verifies as unmistakably ours
+            # (just revoked/disabled/version-stale now) is a final verdict —
+            # never retried against console-core (see module docstring), or
+            # a console-core outage would turn a clean 401 for, say, a
+            # just-logged-out token into a 500 from the propagated error.
+            if await self._local.owns_bearer_jwt_signature(authorization):
+                return None
         return await self._resolve_console_caller(authorization)
 
     async def _resolve_console_caller(self, authorization: str | None) -> Principal | None:

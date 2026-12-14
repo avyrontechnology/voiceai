@@ -29,6 +29,7 @@ from voiceai.modules.auth.tests.test_service import _make_service
 from voiceai.modules.wallet.models import LedgerEntry, StoredTemplate, Wallet
 from voiceai.modules.wallet.repository import MongoWalletRepository
 from voiceai.modules.wallet.service import WalletService
+from voiceai.modules.wallet.tests.test_service import FakeConsoleWalletClient
 
 WALLET_URL = f"{API_PREFIX}/wallet"
 TEMPLATES_URL = f"{API_PREFIX}/templates"
@@ -66,7 +67,8 @@ async def _admin_client(arch_app, client_factory):
             InMemoryRepository(database, Collections.WALLETS, Wallet),
             InMemoryRepository(database, Collections.LEDGER, LedgerEntry),
             templates,
-        )
+        ),
+        FakeConsoleWalletClient(),  # empty: get_wallet() fails open to zero, same as before
     )
     arch_app.state.container.wallet_service.override(providers.Object(service))
     _, tokens = await arch_app.state.container.auth_service().signup("owner@x.test", "Owner", "owner-pass-1")

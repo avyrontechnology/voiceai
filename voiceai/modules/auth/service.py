@@ -18,7 +18,7 @@ import logging
 from datetime import timedelta, timezone
 
 from voiceai.common.datetime_utils import utc_now
-from voiceai.common.errors import ConflictError
+from voiceai.common.errors import ConflictError, InvalidRequestError
 from voiceai.common.ids import new_id
 from voiceai.common.logger import get_logger
 from voiceai.common.tenancy import TenantContext
@@ -426,6 +426,28 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
         except InvalidCredentialsError:
             return None
 
+    async def owns_bearer_jwt_signature(self, authorization: str | None) -> bool:
+        """Whether `authorization`'s bearer secret verifies against our own
+        JWT signing key, regardless of revocation/disabled/version checks.
+
+        `resolve_caller` collapses "never heard of this credential" and
+        "unmistakably one of ours, just currently invalid" into the same
+        `None` — this lets a caller (`ConsolePrincipalResolver`, see its
+        module docstring) tell those two cases apart, since only the first
+        should ever be retried elsewhere.
+        """
+        if not authorization:
+            return False
+        scheme, _, secret = authorization.partition(" ")
+        secret = secret.strip()
+        if scheme.lower() != "bearer" or secret.count(".") != 2:
+            return False
+        try:
+            claims = await self._tokens.verify_jwt(secret)
+        except InvalidRequestError:
+            return False  # JWT verification isn't configured at all
+        return claims is not None
+
     async def resolve_request_identity(
         self, session_token: str | None, authorization: str | None, request_id: str
     ) -> tuple[TenantContext | None, Principal | None]:
@@ -532,9 +554,8 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
 
         Console-core migration Phase 6: the principal is rebuilt directly from
         the fields `mint_ticket` stamped onto the ticket row itself, never by
-        re-fetching a local `User` — a console-core-resolved principal (the
-        common case once `CONSOLE_AUTH_ENABLED` is on) has no local `User` row
-        to fetch at all. This drops the mint-time user's disabled/tenant-
+        re-fetching a local `User` — a console-core-resolved principal has no
+        local `User` row to fetch at all. This drops the mint-time user's disabled/tenant-
         suspended re-check that redeem used to perform for local sessions;
         the ticket's 60s TTL (`WS_TICKET_TTL_S`) is the accepted staleness
         window for that trade.

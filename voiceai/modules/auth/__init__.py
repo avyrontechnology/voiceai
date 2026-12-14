@@ -54,7 +54,11 @@ MODULE: ModuleDef = ModuleDef(
     # AuthService fallback (console_identity.py) plus its tests, fixing
     # the session/JWT validation gap found scoping Phase D's cutover —
     # measured at 9254.
-    max_lines=9300,
+    # Raised again from 9300: AuthService.owns_bearer_jwt_signature lets
+    # the resolver tell "unrecognized" apart from "ours, just revoked" so
+    # a console-core outage can't turn a clean 401 into a 500 — measured
+    # at 9314.
+    max_lines=9400,
 )
 
 __all__ = [

@@ -75,6 +75,14 @@ class _Auth:
             raise InvalidCredentialsError("Authentication required")
         return self._principal
 
+    async def resolve_caller(self, session_token: str | None, authorization: str | None) -> Principal | None:
+        """ConsolePrincipalResolver's local-fallback seam (non-raising, unlike `authenticate`)."""
+        return self._principal
+
+    async def owns_bearer_jwt_signature(self, authorization: str | None) -> bool:
+        """This double never models local JWT signing — always "not ours"."""
+        return False
+
 
 class _Dcr:
     """DcrService double scripting one outcome for `register_client`."""

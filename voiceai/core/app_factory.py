@@ -42,7 +42,7 @@ from voiceai.core.environment import Environment, ensure_exact_origins, get_envi
 if TYPE_CHECKING:  # import-direction rule: modules → core is the only static direction
     from voiceai.modules import ModuleDef
 
-__all__ = ["ConsoleAuthMiddleware", "RequestIdMiddleware", "TenantMiddleware", "create_app", "platform_store_of"]
+__all__ = ["ConsoleAuthMiddleware", "RequestIdMiddleware", "create_app", "platform_store_of"]
 
 #: Methods and headers the browser boundary accepts when CORS is enabled at all.
 CORS_ALLOW_METHODS: Final[tuple[str, ...]] = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
@@ -134,69 +134,32 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
         return response
 
 
-class TenantMiddleware(BaseHTTPMiddleware):
-    """Bind the ambient tenant context for the duration of the request (spec 0020, M1b).
-
-    Credentials resolve through the container's ``tenant_resolver`` (the auth
-    service's non-raising ``resolve_request_identity``) — this middleware never
-    imports a module, keeping the core → modules direction one-way. The resolved
-    principal is stashed on ``request.state`` so controllers resolve each
-    request's credentials once, not twice. Anonymous or invalid credentials bind
-    the system tenant with empty scopes, so ``current_tenant()`` stays total
-    behind the middleware while every auth gate downstream still rejects
-    scope-less callers. Backend failures propagate to the 500 envelope instead
-    of demoting traffic to anonymous (fail-closed).
-    """
-
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        """Resolve the caller and bind its tenant around the rest of the stack.
-
-        Args:
-            request: The incoming request.
-            call_next: The rest of the application stack.
-
-        Returns:
-            The downstream response.
-
-        Raises:
-            ConfigurationError: When the app was built without a container or the
-                container exposes no tenant resolver — a wiring bug, opaque 500.
-        """
-        container = getattr(request.app.state, CONTAINER_STATE_ATTR, None)
-        provider = getattr(container, "tenant_resolver", None) if container is not None else None
-        if provider is None:
-            raise ConfigurationError("tenant resolution is not wired")
-        request_id = get_request_id() or ""
-        resolve = provider()
-        context, principal = await resolve(
-            request.cookies.get(SESSION_COOKIE),
-            request.headers.get("authorization", ""),
-            request_id,
-        )
-        setattr(request.state, PRINCIPAL_STATE_ATTR, principal)
-        if context is None:
-            context = TenantContext(tenant_id=SYSTEM_TENANT_ID, request_id=request_id)
-        with bind_tenant(context):
-            return await call_next(request)
-
-
 class ConsoleAuthMiddleware(BaseHTTPMiddleware):
-    """Console-core-delegated alternative to `TenantMiddleware` (Phase 1 of the
-    console-core auth/RBAC/wallet migration — see
+    """Bind the ambient tenant context for the duration of the request (spec
+    0020, M1b) — the sole identity middleware as of the Phase D cutover (see
     `.claude/plans/merry-dancing-giraffe.md`).
 
-    `create_app` registers exactly one of these two middlewares, chosen by
-    `CONSOLE_AUTH_ENABLED` — never both at once, this is a full swap of the
-    identity pipeline, not an overlay. Structurally identical to
-    `TenantMiddleware`'s dispatch (same `request.state` shape, same
-    anonymous/system-tenant fallback, same fail-closed contract on backend
-    failures); the only difference is which resolver the container exposes
-    (`console_identity_resolver` vs `tenant_resolver`).
+    This replaces the old `TenantMiddleware`/`ConsoleAuthMiddleware` split
+    (`CONSOLE_AUTH_ENABLED` picking one or the other). That split is no
+    longer needed: `ConsolePrincipalResolver` (what `console_identity_resolver`
+    exposes — see `console_identity.py`) now tries local resolution first,
+    falling back to console-core only for a credential local doesn't
+    recognize at all, so one resolver already covers both cases that used
+    to need two separate middlewares.
+
+    Credentials resolve through the container's `console_identity_resolver`
+    — this middleware never imports a module, keeping the core → modules
+    direction one-way. The resolved principal is stashed on `request.state`
+    so controllers resolve each request's credentials once, not twice.
+    Anonymous or invalid credentials bind the system tenant with empty
+    scopes, so `current_tenant()` stays total behind the middleware while
+    every auth gate downstream still rejects scope-less callers. Backend
+    failures propagate to the 500 envelope instead of demoting traffic to
+    anonymous (fail-closed).
 
     Scope/permission resolution still comes from the local 4-tier
     `UserRole` table in this phase (see `console_identity.py`) — Phase 3
-    swaps that for real console permission-slug checks. Bearer API keys are
-    not yet resolved through this path (anonymous) — that is Phase 4.
+    swaps that for real console permission-slug checks.
     """
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -347,12 +310,11 @@ def create_app(
     resolved = container if container is not None else build_container(environment)
     app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=_build_lifespan(resolved))
     setattr(app.state, CONTAINER_STATE_ATTR, resolved)
-    # Exactly one identity middleware is registered — never both. Phase 1 of
-    # the console-core migration (.claude/plans/merry-dancing-giraffe.md):
-    # CONSOLE_AUTH_ENABLED picks ConsoleAuthMiddleware over TenantMiddleware
-    # wholesale once later phases (RBAC/API-key/wallet cutover, user
-    # backfill) have landed. Default False keeps today's behavior untouched.
-    app.add_middleware(ConsoleAuthMiddleware if environment.console_auth_enabled else TenantMiddleware)
+    # ConsoleAuthMiddleware is the sole identity middleware as of the Phase D
+    # cutover (.claude/plans/merry-dancing-giraffe.md) — it resolves local
+    # sessions as well as console-delegated ones (see its docstring), so the
+    # old CONSOLE_AUTH_ENABLED-gated TenantMiddleware alternative is gone.
+    app.add_middleware(ConsoleAuthMiddleware)
     # Added before RequestIdMiddleware on purpose: the last add_middleware is
     # the outermost, so RequestId runs first and the tenant context inherits
     # the validated correlation id.

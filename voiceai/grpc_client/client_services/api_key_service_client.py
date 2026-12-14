@@ -77,3 +77,13 @@ def get_api_key_service_client() -> ApiKeyServiceClient:
     if _api_key_service_client is None:
         _api_key_service_client = ApiKeyServiceClient()
     return _api_key_service_client
+
+
+def reset_api_key_service_client() -> None:
+    """Drop the cached singleton. Exists for tests: its gRPC channel binds to
+    whichever asyncio event loop is running at construction time, and
+    pytest-asyncio gives each test function a fresh one — reusing the
+    channel across tests raises ``RuntimeError: Event loop is closed``.
+    """
+    global _api_key_service_client
+    _api_key_service_client = None

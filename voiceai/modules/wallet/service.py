@@ -26,34 +26,29 @@ logger = get_logger("wallet")
 class WalletService:
     """Service layer for wallet and templates.
 
-    Balance reads only (Phase 5 of the console-core auth/RBAC/wallet
-    migration — see ``.claude/plans/merry-dancing-giraffe.md``) can be
-    delegated to console-core's WalletRPCService instead of the local
-    singleton row, when ``console_wallet_client`` is given. Top-up and
-    ledger stay local unconditionally — console-core exposes no RPC for
-    either, only ``GetWalletsByPartnerIds`` and ``WalletDebit``. This is a
-    deliberate split, not an oversight: once the console path is active,
-    the balance ``get_wallet`` reports comes from console-core and
-    ``topup_wallet`` can no longer move it — a future phase needs its own
-    console-core RPCs before top-up/ledger can cut over too.
+    Balance reads (Phase 5 of the console-core auth/RBAC/wallet migration
+    — see ``.claude/plans/merry-dancing-giraffe.md``) are delegated to
+    console-core's WalletRPCService unconditionally as of the Phase D
+    cutover. Top-up and ledger stay local unconditionally — console-core
+    exposes no RPC for either, only ``GetWalletsByPartnerIds`` and
+    ``WalletDebit``. This is a deliberate, permanent split, not an
+    oversight: the balance ``get_wallet`` reports comes from console-core
+    and ``topup_wallet`` can no longer move it — a future phase needs its
+    own console-core RPCs before top-up/ledger can cut over too.
 
     The console path is call-time, not construction-time: it reads the
-    ambient ``current_tenant().tenant_id`` (bound per request by
-    ``ConsoleAuthMiddleware``), which is only a real console-core
-    partner_id when ``CONSOLE_AUTH_ENABLED`` is also on — the container is
-    what ties those two flags together, by only ever constructing this
-    service with a non-``None`` client in that case.
+    ambient ``current_tenant().tenant_id``, bound per request by
+    ``ConsoleAuthMiddleware`` (the sole identity middleware), which is a
+    real console-core partner_id for every request now.
     """
 
-    def __init__(self, repository: WalletRepository, console_wallet_client: WalletServiceClient | None = None) -> None:
+    def __init__(self, repository: WalletRepository, console_wallet_client: WalletServiceClient) -> None:
         self._repository = repository
         self._console_wallet_client = console_wallet_client
 
     async def get_wallet(self) -> Wallet:
-        """Get the current balance — console-core's if wired, else the local singleton."""
-        if self._console_wallet_client is not None:
-            return await self._get_console_wallet()
-        return await self._repository.get_wallet()
+        """Get the current balance from console-core."""
+        return await self._get_console_wallet()
 
     async def _get_console_wallet(self) -> Wallet:
         """Look up the ambient tenant's balance via console-core.

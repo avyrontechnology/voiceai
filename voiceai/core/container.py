@@ -176,33 +176,14 @@ def _build_user_repo(auth_store: Any) -> Any:
     return MongoUserRepo(auth_store.user_repository)
 
 
-def _build_tenant_resolver(auth_service: Any) -> Any:
-    """Expose credential → (context, principal) resolution to the tenant middleware.
-
-    The bound method is non-raising on anonymous callers (``(None, None)`` means
-    the middleware binds the system tenant); backend failures propagate so an
-    outage can never silently demote traffic to anonymous (spec 0020, M1b).
-
-    Args:
-        auth_service: The composed auth service owning credential resolution.
-
-    Returns:
-        Its ``resolve_request_identity`` bound method.
-    """
-    return auth_service.resolve_request_identity
-
-
 def _build_console_identity_resolver(redis_cache: Any, auth_service: Any) -> Any:
     """Expose combined local + console-delegated credential -> (context, principal) resolution.
 
-    Console-core auth/RBAC/wallet migration (Phases 1 and 4): a drop-in
-    alternative to ``_build_tenant_resolver`` (same call signature, same
-    ``(context, principal)`` contract), selected by ``CONSOLE_AUTH_ENABLED``
-    at app-build time (``create_app`` picks one middleware or the other,
-    never both). Reuses the same lazily-imported module singleton the
-    existing ``TALKO_CENTRAL_LOGIN`` bridge already uses for console-core
-    gRPC, so there is exactly one client instance regardless of which
-    identity path is active.
+    What `ConsoleAuthMiddleware` (the sole identity middleware as of the
+    Phase D cutover) resolves every request through. Reuses the same
+    lazily-imported module singleton the existing ``TALKO_CENTRAL_LOGIN``
+    bridge already uses for console-core gRPC, so there is exactly one
+    client instance regardless.
 
     ``auth_service`` is wired in as ``ConsolePrincipalResolver``'s local
     fallback (see that module's docstring for why it's needed — a session
@@ -387,33 +368,26 @@ def create_wallet_repository(db_client: Any) -> Any:
     return MongoWalletRepository(wallet_repo, ledger_repo, template_repo)
 
 
-def _build_wallet_service(db_client: Any, environment: Any) -> Any:
-    """Build the wallet service, wiring console-core's balance RPC when enabled.
+def _build_wallet_service(db_client: Any) -> Any:
+    """Build the wallet service, wiring console-core's balance RPC.
 
-    Phase 5 of the console-core auth/RBAC/wallet migration: the console
-    client is only ever constructed when ``CONSOLE_AUTH_ENABLED`` is also
-    on, because ``WalletService``'s console path keys its lookup on the
-    ambient ``current_tenant().tenant_id`` — which is only a real
-    console-core partner_id once auth itself is console-delegated
-    (``ConsoleAuthMiddleware`` is what binds it that way). Gating on the
-    auth flag here, rather than adding a second wallet-specific flag, is
-    deliberate: it makes the invalid combination (wallet cutover on, auth
-    cutover off) unrepresentable instead of a misconfiguration to guard
-    against at call time.
+    Phase 5 of the console-core auth/RBAC/wallet migration: unconditional
+    as of the Phase D cutover. ``WalletService``'s console path keys its
+    lookup on the ambient ``current_tenant().tenant_id`` — a real
+    console-core partner_id now that ``ConsoleAuthMiddleware`` is the sole
+    identity middleware and binds it that way for every request.
 
     Args:
         db_client: `InMemoryDatabase` (tests/dev) or `MotorDatabase` (Atlas).
-        environment: The app `Environment`, read for `console_auth_enabled`.
 
     Returns:
         A `WalletService` over the tenant-scoped local repository, plus
-        console-core's client when the auth migration is far enough along.
+        console-core's client for balance reads.
     """
     from voiceai.modules.wallet.adapters.console_grpc import get_wallet_service_client
     from voiceai.modules.wallet.service import WalletService
 
-    console_wallet_client = get_wallet_service_client() if environment.console_auth_enabled else None
-    return WalletService(create_wallet_repository(db_client), console_wallet_client)
+    return WalletService(create_wallet_repository(db_client), get_wallet_service_client())
 
 
 def _build_numbers_repository(db_client: Any) -> Any:
@@ -1331,12 +1305,9 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     token_service = providers.Singleton(_build_token_service, auth_store, environment)
     user_repo = providers.Factory(_build_user_repo, auth_store)
 
-    # Tenancy (spec 0020, M1b): the middleware resolves callers through this, never
-    # by importing a module — the container is the single composition point.
-    tenant_resolver = providers.Factory(_build_tenant_resolver, auth_service)
-    # Console-delegated alternative (Phase 1 of the console-core migration):
-    # create_app selects this instead of tenant_resolver when
-    # CONSOLE_AUTH_ENABLED is true.
+    # Tenancy (spec 0020, M1b): ConsoleAuthMiddleware resolves callers through
+    # this, never by importing a module — the container is the single
+    # composition point.
     console_identity_resolver = providers.Factory(_build_console_identity_resolver, redis_cache, auth_service)
 
     # Health Module: readiness probes the Redis the app uses — the cache client, the
@@ -1402,7 +1373,7 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     )
 
     # Wallet Module
-    wallet_service = providers.Factory(_build_wallet_service, db_client=db_client, environment=environment)
+    wallet_service = providers.Factory(_build_wallet_service, db_client=db_client)
 
     # Voices Module: per-request tenant view (spec 0025). Factory, never
     # Singleton — same pinning hazard as the other scoped views.

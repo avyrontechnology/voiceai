@@ -1,6 +1,6 @@
 """Process wiring: environment, dependency container, infrastructure clients, app factory."""
 
-from voiceai.core.app_factory import RequestIdMiddleware, TenantMiddleware, create_app
+from voiceai.core.app_factory import ConsoleAuthMiddleware, RequestIdMiddleware, create_app
 from voiceai.core.container import VoiceAIContainer, aclose_container, build_container
 from voiceai.core.db import DatabaseClient, InMemoryDatabase, MotorDatabase, create_db
 from voiceai.core.environment import (
@@ -15,13 +15,13 @@ from voiceai.core.resilience import TaskRegistry
 __all__ = [
     "VoiceAIContainer",
     "aclose_container",
+    "ConsoleAuthMiddleware",
     "DatabaseClient",
     "Environment",
     "InMemoryDatabase",
     "MotorDatabase",
     "RequestIdMiddleware",
     "TaskRegistry",
-    "TenantMiddleware",
     "build_container",
     "create_app",
     "create_db",

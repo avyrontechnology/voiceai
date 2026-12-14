@@ -188,14 +188,11 @@ class Environment(BaseModel):
     #: Enable centralized login via console-core gRPC (spec 0074).
     #: When true, talko login delegates to console-core TalkoLogin RPC
     #: instead of local MongoDB auth. Empty/false means local auth only.
+    #: Default true as of the Phase D cutover (2026-12-14) — still
+    #: env-overridable for rollback (login itself stays dual-path: the
+    #: delegate branch fails open to local on any transport error).
     #: ``TALKO_CENTRAL_LOGIN`` in the environment.
-    talko_central_login: bool = False
-    #: Full swap of the identity pipeline to console-core delegation (Phase 1
-    #: of the console-core auth/RBAC/wallet migration). When true,
-    #: ConsoleAuthMiddleware replaces TenantMiddleware entirely — not an
-    #: overlay, no fallback to local auth. False (default) keeps today's
-    #: behavior untouched. ``CONSOLE_AUTH_ENABLED`` in the environment.
-    console_auth_enabled: bool = False
+    talko_central_login: bool = True
     #: talko's gRPC server (PlaceCall/ListDids/ListAiAgentDids) — the opposite
     #: direction from console_grpc_host above. Empty host disables this client.
     #: ``TALKO_GRPC_HOST`` in the environment.
