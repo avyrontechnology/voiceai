@@ -178,6 +178,13 @@ class Environment(BaseModel):
     #: API key for console-core gRPC interceptor authentication.
     #: ``CONSOLE_GRPC_API_KEY`` in the environment.
     console_grpc_api_key: str = "talko-key"
+    #: Default per-call deadline for console-core gRPC calls, applied by
+    #: ``TalkoApiKeyClientInterceptor`` to any call that doesn't set its own
+    #: timeout (i.e. every call today — no call site passes one). Without
+    #: this, an unreachable console-core hangs a call indefinitely instead
+    #: of failing fast with ``DEADLINE_EXCEEDED``. ``CONSOLE_GRPC_TIMEOUT_S``
+    #: in the environment.
+    console_grpc_timeout_s: float = 5.0
     #: Enable centralized login via console-core gRPC (spec 0074).
     #: When true, talko login delegates to console-core TalkoLogin RPC
     #: instead of local MongoDB auth. Empty/false means local auth only.

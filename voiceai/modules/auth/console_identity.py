@@ -9,9 +9,37 @@ drop-in alternative to ``TenantMiddleware``, selected once at app-build time
 by the ``CONSOLE_AUTH_ENABLED`` flag (never both registered at once: this is
 a full swap of the identity pipeline, not an overlay).
 
-Two bearer-credential shapes are resolved, same dispatch rule the legacy
-``AuthService.authenticate`` already uses: a JWT has two dots, an opaque API
-key secret never does.
+**Combined local + console resolution (found while scoping the
+``CONSOLE_AUTH_ENABLED`` cutover — see the plan file's Wave 2 section).**
+This resolver was originally bearer-only and ignored ``session_token``
+outright, on the assumption that once it became the sole identity
+middleware, nothing would need local resolution any more. That assumption
+was wrong: ``AuthService.login()``'s console-delegated branch still mints
+a local session cookie and a locally-signed JWT (the login/session-minting
+redesign that would stop this hasn't landed), and console-core's
+``ValidateToken`` has no way to validate either — it only knows tokens it
+issued itself. Making this the sole middleware before this was fixed
+would have made every session-cookie-authenticated request unresolvable
+in production, not just in tests.
+
+So this resolver now tries the injected local ``AuthService`` first
+(cheap, no network — and the *only* way a session cookie can ever
+resolve, since console-delegated auth has no cookie concept at all),
+falling back to console-core only when local resolution doesn't recognize
+the credential at all (``None`` — a bad/expired local credential already
+collapses to that same ``None``, costing one harmless wasted round-trip
+in that case, not a correctness problem). This covers both directions:
+tokens voiceai itself minted (via local login, whether or not that login
+delegated to console-core for the password check), and tokens issued
+directly by console-core for a caller that never went through voiceai's
+own ``/login`` at all (e.g. a partner's API key, or an agent-to-agent
+caller). ``local_resolver`` is optional — omitting it (e.g. in a unit test
+that only wants to exercise the console path) just means every credential
+goes straight to console-core, the original behavior.
+
+Two bearer-credential shapes are resolved via console-core, same dispatch
+rule the legacy ``AuthService.authenticate`` already uses: a JWT has two
+dots, an opaque API key secret never does.
 
 - Session/JWT-equivalent (Phase 1): ``Principal.role`` maps console's
   hierarchy to the existing 4-tier ``UserRole`` via the same
@@ -57,38 +85,43 @@ _JWT_DOT_COUNT = 2
 
 
 class ConsolePrincipalResolver:
-    """Resolves bearer credentials via console-core's AuthService + ApiKeyService."""
+    """Resolves credentials via the local AuthService first, console-core's
+    AuthService + ApiKeyService second (see the module docstring for why
+    both are needed)."""
 
     def __init__(
         self,
         auth_client: TalkoAuthServiceClient,
         cache: CredentialCacheClient | None = None,
         api_key_client: ApiKeyServiceClient | None = None,
+        local_resolver: AuthService | None = None,
     ) -> None:
         self._auth_client = auth_client
         self._cache = cache
         self._api_key_client = api_key_client
+        self._local = local_resolver
 
     async def resolve_request_identity(
         self, session_token: str | None, authorization: str | None, request_id: str
     ) -> tuple[TenantContext | None, Principal | None]:
-        """Resolve one request's bearer credential to its tenant context and principal.
+        """Resolve one request's credential to its tenant context and principal.
 
-        ``session_token`` (the legacy session-cookie slot) is accepted for
-        signature parity with the method this replaces but is unused —
-        console-delegated auth is bearer-token only; there is no
-        server-side session store on this side once Phase 7 lands.
+        Tries the local ``AuthService`` first — the only way a session
+        cookie can ever resolve, and the common case for a locally-minted
+        bearer JWT too — then falls back to console-core for a credential
+        local doesn't recognize at all (see module docstring).
 
         Returns:
             ``(context, principal)`` — both ``None`` for anonymous callers,
             same as the method this replaces.
 
         Raises:
-            Whatever the underlying gRPC clients raise on a transport/server
-            failure — deliberately not absorbed, so a console-core outage
-            500s instead of silently demoting every caller to anonymous.
+            Whatever the local store or the underlying gRPC clients raise
+            on a transport/server failure — deliberately not absorbed, so
+            an outage 500s instead of silently demoting every caller to
+            anonymous.
         """
-        principal = await self._resolve_caller(authorization)
+        principal = await self._resolve_caller(session_token, authorization)
         if principal is None:
             return None, None
         context = TenantContext(
@@ -99,7 +132,14 @@ class ConsolePrincipalResolver:
         )
         return context, principal
 
-    async def _resolve_caller(self, authorization: str | None) -> Principal | None:
+    async def _resolve_caller(self, session_token: str | None, authorization: str | None) -> Principal | None:
+        if self._local is not None:
+            principal = await self._local.resolve_caller(session_token, authorization)
+            if principal is not None:
+                return principal
+        return await self._resolve_console_caller(authorization)
+
+    async def _resolve_console_caller(self, authorization: str | None) -> Principal | None:
         if not authorization:
             return None
         scheme, _, secret = authorization.partition(" ")

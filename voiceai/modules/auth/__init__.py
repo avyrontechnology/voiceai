@@ -50,7 +50,11 @@ MODULE: ModuleDef = ModuleDef(
     # Raised again from 9000: closing the invite-delegation gap
     # (list_invites/delete_invite now also delegate to console-core, plus
     # their tests) measured at 9125.
-    max_lines=9200,
+    # Raised again from 9200: ConsolePrincipalResolver gained a local-
+    # AuthService fallback (console_identity.py) plus its tests, fixing
+    # the session/JWT validation gap found scoping Phase D's cutover —
+    # measured at 9254.
+    max_lines=9300,
 )
 
 __all__ = [

@@ -8,6 +8,9 @@ Phase 2 console-core-identity backfill (list_partners,
 get_active_users_by_partner_id).
 """
 
+import asyncio
+import time
+
 import grpc
 import pytest
 import pytest_asyncio
@@ -27,6 +30,8 @@ class FakeAuthService(AuthServiceServicer):
         token = request.mbody.token
         if token == "unavailable":
             await context.abort(grpc.StatusCode.UNAVAILABLE, "console-core is down")
+        if token == "hangs":
+            await asyncio.sleep(10)
         if token in ("bad", "expired"):
             # Matches console-core's real behavior: a bad/expired token is a
             # normal response with is_active=False, never a gRPC error.
@@ -74,6 +79,8 @@ async def auth_client():
     await server.stop(grace=0)
 
 
+
+
 class TestValidateToken:
     @pytest.mark.asyncio
     async def test_valid_token_returns_parsed_payload(self, auth_client):
@@ -97,6 +104,22 @@ class TestValidateToken:
         with pytest.raises(grpc.aio.AioRpcError) as exc_info:
             await auth_client.validate_token("unavailable")
         assert exc_info.value.code() == grpc.StatusCode.UNAVAILABLE
+
+    @pytest.mark.asyncio
+    async def test_unresponsive_server_fails_fast_instead_of_hanging(self, auth_client):
+        """A console-core that accepts the connection but never replies must
+        still raise DEADLINE_EXCEEDED within the configured default timeout
+        (CONSOLE_GRPC_TIMEOUT_S, 5s by default) — not hang indefinitely.
+        This is exactly the production bug found scoping Phase D's cutover:
+        validate_token has no @call_with_retry (deliberately — see its
+        docstring), so with no per-call deadline it had nothing to bound it
+        at all."""
+        start = time.monotonic()
+        with pytest.raises(grpc.aio.AioRpcError) as exc_info:
+            await auth_client.validate_token("hangs")
+        elapsed = time.monotonic() - start
+        assert exc_info.value.code() == grpc.StatusCode.DEADLINE_EXCEEDED
+        assert elapsed < 8.0, f"should fail near the 5s default deadline, took {elapsed}s"
 
 
 class TestListPartners:

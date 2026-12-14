@@ -256,3 +256,89 @@ class TestApiKeyResolution:
 
         assert auth_client.validate_calls == []
         assert len(api_key_client.validate_calls) == 1
+
+
+class FakeLocalResolver:
+    """Stands in for AuthService's resolve_caller(session_token, authorization)."""
+
+    def __init__(self, *, principal=None, raise_on_call=None):
+        self._principal = principal
+        self._raise_on_call = raise_on_call
+        self.calls: list[tuple[str | None, str | None]] = []
+
+    async def resolve_caller(self, session_token, authorization):
+        self.calls.append((session_token, authorization))
+        if self._raise_on_call:
+            raise self._raise_on_call
+        return self._principal
+
+
+@pytest.mark.asyncio
+class TestLocalFallback:
+    """ConsolePrincipalResolver tries the local AuthService first (the only
+    way a session cookie or a locally-minted JWT can ever resolve), then
+    falls back to console-core — see the module docstring."""
+
+    async def test_no_local_resolver_configured_goes_straight_to_console(self):
+        """Omitting local_resolver preserves the original bearer-only behavior."""
+        auth_client = FakeAuthClient(
+            validate_result={"user_id": "u-1", "partner_id": "p-1", "is_active": True},
+            roles_result={"hierarchy": 1},
+        )
+        resolver = ConsolePrincipalResolver(auth_client)
+        _, principal = await resolver.resolve_request_identity("some-cookie", "Bearer a.b.c", "req-1")
+        assert principal.user_id == "u-1"
+
+    async def test_session_cookie_resolves_locally_without_touching_console(self):
+        local = FakeLocalResolver(principal=Principal(user_id="u-1", email="a@b.com", tenant_id="p-1"))
+        auth_client = FakeAuthClient()
+        resolver = ConsolePrincipalResolver(auth_client, local_resolver=local)
+
+        context, principal = await resolver.resolve_request_identity("local-session-cookie", None, "req-1")
+
+        assert principal.user_id == "u-1"
+        assert context.tenant_id == "p-1"
+        assert local.calls == [("local-session-cookie", None)]
+        assert auth_client.validate_calls == []
+
+    async def test_locally_minted_bearer_jwt_resolves_locally_without_touching_console(self):
+        local = FakeLocalResolver(principal=Principal(user_id="u-2", email="x@y.com", tenant_id="p-2"))
+        auth_client = FakeAuthClient()
+        resolver = ConsolePrincipalResolver(auth_client, local_resolver=local)
+
+        _, principal = await resolver.resolve_request_identity(None, "Bearer local.jwt.token", "req-1")
+
+        assert principal.user_id == "u-2"
+        assert auth_client.validate_calls == []
+
+    async def test_falls_back_to_console_when_local_does_not_recognize_the_credential(self):
+        local = FakeLocalResolver(principal=None)
+        auth_client = FakeAuthClient(
+            validate_result={"user_id": "u-3", "partner_id": "p-3", "is_active": True},
+            roles_result={"hierarchy": 1},
+        )
+        resolver = ConsolePrincipalResolver(auth_client, local_resolver=local)
+
+        _, principal = await resolver.resolve_request_identity(None, "Bearer console.issued.jwt", "req-1")
+
+        assert principal.user_id == "u-3"
+        assert local.calls == [(None, "Bearer console.issued.jwt")]
+        assert len(auth_client.validate_calls) == 1
+
+    async def test_anonymous_when_neither_local_nor_console_recognize_it(self):
+        local = FakeLocalResolver(principal=None)
+        auth_client = FakeAuthClient(validate_result=None)
+        resolver = ConsolePrincipalResolver(auth_client, local_resolver=local)
+
+        context, principal = await resolver.resolve_request_identity(None, "Bearer a.b.c", "req-1")
+
+        assert context is None
+        assert principal is None
+
+    async def test_local_store_failure_propagates_not_silently_falls_back(self):
+        """A local-DB outage must 500, never silently race to console instead."""
+        local = FakeLocalResolver(raise_on_call=ConnectionError("local store unreachable"))
+        resolver = ConsolePrincipalResolver(FakeAuthClient(), local_resolver=local)
+
+        with pytest.raises(ConnectionError):
+            await resolver.resolve_request_identity("some-cookie", None, "req-1")

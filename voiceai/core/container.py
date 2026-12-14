@@ -192,8 +192,8 @@ def _build_tenant_resolver(auth_service: Any) -> Any:
     return auth_service.resolve_request_identity
 
 
-def _build_console_identity_resolver(redis_cache: Any) -> Any:
-    """Expose console-delegated credential -> (context, principal) resolution.
+def _build_console_identity_resolver(redis_cache: Any, auth_service: Any) -> Any:
+    """Expose combined local + console-delegated credential -> (context, principal) resolution.
 
     Console-core auth/RBAC/wallet migration (Phases 1 and 4): a drop-in
     alternative to ``_build_tenant_resolver`` (same call signature, same
@@ -204,10 +204,17 @@ def _build_console_identity_resolver(redis_cache: Any) -> Any:
     gRPC, so there is exactly one client instance regardless of which
     identity path is active.
 
+    ``auth_service`` is wired in as ``ConsolePrincipalResolver``'s local
+    fallback (see that module's docstring for why it's needed — a session
+    cookie and a locally-minted bearer JWT can never resolve via
+    console-core alone).
+
     Args:
         redis_cache: The shared TTL-cache client (``None`` disables
             caching, not the resolver itself — ValidateToken is just
             called on every request instead of only on a cache miss).
+        auth_service: The composed local auth service, tried before
+            console-core for every credential shape.
 
     Returns:
         A ``ConsolePrincipalResolver`` bound ``resolve_request_identity``.
@@ -219,7 +226,7 @@ def _build_console_identity_resolver(redis_cache: Any) -> Any:
     from voiceai.modules.auth.console_identity import ConsolePrincipalResolver
 
     resolver = ConsolePrincipalResolver(
-        get_talko_auth_service_client(), redis_cache, get_api_key_service_client()
+        get_talko_auth_service_client(), redis_cache, get_api_key_service_client(), auth_service
     )
     return resolver.resolve_request_identity
 
@@ -1330,7 +1337,7 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     # Console-delegated alternative (Phase 1 of the console-core migration):
     # create_app selects this instead of tenant_resolver when
     # CONSOLE_AUTH_ENABLED is true.
-    console_identity_resolver = providers.Factory(_build_console_identity_resolver, redis_cache)
+    console_identity_resolver = providers.Factory(_build_console_identity_resolver, redis_cache, auth_service)
 
     # Health Module: readiness probes the Redis the app uses — the cache client, the
     # same singleton the auth store holds (spec 0053). `redis_client` above is the

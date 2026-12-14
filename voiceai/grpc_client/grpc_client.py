@@ -36,6 +36,7 @@ class TalkoGRPCClient:
         host: str | None = None,
         port: str | None = None,
         api_key: str | None = None,
+        default_timeout: float | None = None,
     ):
         """Defaults to console-core; pass host/port/api_key to point at a
         different gRPC server (e.g. talko's own PartnerTelephonyService)."""
@@ -44,14 +45,16 @@ class TalkoGRPCClient:
         resolved_port = port or env.console_grpc_port or "50051"
         self.server_address = server_address or f"{resolved_host}:{resolved_port}"
         self.api_key = api_key or env.console_grpc_api_key or "talko-key"
+        self.default_timeout = default_timeout if default_timeout is not None else env.console_grpc_timeout_s
         self.channel = self.create_channel(self.server_address)
 
     def create_channel(self, server_address: str):
         """Create an insecure gRPC channel to the given address, with the
-        shared API key attached to every call via an auth interceptor."""
+        shared API key attached to every call via an auth interceptor, and
+        a default per-call deadline so an unreachable server fails fast."""
         logger = get_logger("grpc_client")
         logger.info(f"Creating an insecure gRPC channel to: {server_address}")
-        auth_interceptor = TalkoApiKeyClientInterceptor(api_key=self.api_key)
+        auth_interceptor = TalkoApiKeyClientInterceptor(api_key=self.api_key, default_timeout=self.default_timeout)
         return grpc.aio.insecure_channel(server_address, interceptors=[auth_interceptor])
 
     async def close_channel(self):
