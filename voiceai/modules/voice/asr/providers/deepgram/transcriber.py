@@ -72,7 +72,7 @@ class DeepgramTranscriber(BaseTranscriber):
         self.endpointing = endpointing
         self.endpointing_ms = int(endpointing)
         self.utterance_end_ms = 1000 if self.endpointing_ms < 1000 else self.endpointing_ms
-        self.language = language
+        self.language = language or "en"  # an explicit None (unset agent config) must not bypass the "en" default
         self.stream = stream
         self.provider = telephony_provider
         self.heartbeat_task: asyncio.Task | None = None
