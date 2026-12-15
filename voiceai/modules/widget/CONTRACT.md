@@ -32,6 +32,15 @@ prior turn) — never through a listing endpoint, which would let any
 anonymous widget caller enumerate every other visitor's conversation with
 that agent.
 
+**Session hardening (post-launch pass):** every visitor of one embed shares
+the same widget secret, so once the secret and `agent_id` check narrow a
+caller to the right tenant+agent, `session_id` alone is what stops one
+visitor from resuming another visitor's session — it is a bearer credential
+here, not just a lookup key. `ChatService` mints it via
+`voiceai.common.ids.new_secure_id` (128-bit CSPRNG), not the general-purpose
+`new_id` (48-bit) every other module's ids use — see that function's
+docstring and `chat/service.py::_load_or_create_session`.
+
 ## Cross-module surface
 
 - Imports `PostChatBody`, `SSE_MEDIA_TYPE`, `SESSION_ID_HEADER`, and

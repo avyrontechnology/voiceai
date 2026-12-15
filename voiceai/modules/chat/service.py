@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from voiceai.common.errors import AppError
-from voiceai.common.ids import new_id
+from voiceai.common.ids import new_secure_id
 from voiceai.common.logger import get_logger
 from voiceai.modules.chat import constants as C
 from voiceai.modules.chat.errors import ChatChannelError, ChatError, ChatInvalidError, ChatNotFoundError
@@ -477,8 +477,12 @@ class ChatService:
                 session owned by another agent.
         """
         if session_id is None:
+            # `new_secure_id`, not `new_id`: the public widget route hands this
+            # id to an anonymous caller as the sole proof of owning this
+            # session (no cookie, no per-visitor credential) — it must resist
+            # guessing, not just collisions (session hardening pass).
             return ChatSession(
-                session_id=new_id(C.SESSION_ID_PREFIX),
+                session_id=new_secure_id(C.SESSION_ID_PREFIX),
                 agent_id=agent_id,
                 tenant_id=tenant_id,
                 created_by=user_id,

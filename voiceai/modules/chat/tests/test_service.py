@@ -232,6 +232,20 @@ async def test_first_post_creates_a_session_and_returns_the_reply() -> None:
     assert saved.messages[1].content == REPLY_TEXT
 
 
+async def test_minted_session_ids_carry_bearer_credential_strength_entropy() -> None:
+    """Session hardening pin: a fresh session id is `new_secure_id` (128-bit), not
+    `new_id` (48-bit) — the public widget route hands this id to an anonymous
+    caller as the sole proof of owning the session, so it must resist guessing."""
+    service, _store, _llm = _service(FakeDefinitions({AGENT_ID: _chat_config()}))
+
+    result = await _turn(service, content="hello")
+
+    prefix, _, suffix = result["session_id"].partition("_")
+    assert prefix == "ses"
+    assert len(suffix) == 32
+    int(suffix, 16)  # non-hex suffix would raise
+
+
 async def test_second_post_continues_the_same_session() -> None:
     """A known session id appends a second turn instead of minting a session."""
     service, store, _llm = _service(FakeDefinitions({AGENT_ID: _chat_config()}))
