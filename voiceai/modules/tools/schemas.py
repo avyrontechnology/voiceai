@@ -44,6 +44,12 @@ class CreateToolPayload(BaseModel):
     url: str | None = Field(default=None)
     method: str = Field(default=C.DEFAULT_TOOL_METHOD)
     auth_ref: str | None = Field(default=None)
+    credential_id: str | None = Field(
+        default=None,
+        description="A `PartnerCredential` id to attach as this tool's auth_ref "
+        "(resolved server-side after a scoped existence check; wins over a "
+        "raw `auth_ref` when both are given).",
+    )
     timeout_s: int = Field(default=C.TOOL_TIMEOUT_S, ge=C.TOOL_TIMEOUT_MIN_S, le=C.TOOL_TIMEOUT_MAX_S)
     deprecated: bool = Field(default=False)
 

@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # spec-0005 C2: the auth schema lives VERBATIM in voiceai.modules.auth.models. These
 # same-named bindings keep THIS module the lookup/import site BY IDENTITY — every
@@ -105,7 +105,13 @@ class CallingHours(BaseModel):
 class CreateBatchRequest(BaseModel):
     agent_id: str = Field(..., min_length=1)
     name: str = Field(..., min_length=1)
-    entries: List[BatchEntry] = Field(..., min_length=1, max_length=1000)
+    # Manual entries, lead_list_ids below, or both — the router rejects the
+    # batch only if the two together still resolve to zero entries (Feature 1,
+    # lead_lists module materialization).
+    entries: List[BatchEntry] = Field(default_factory=list, max_length=1000)
+    lead_list_ids: Optional[List[str]] = Field(
+        None, description="Lead lists to materialize into dial entries, deduped by phone against `entries`."
+    )
     schedule_at: Optional[datetime] = None
     calling_hours: Optional[CallingHours] = None
     delay_scale: float = Field(0.5, ge=0)
@@ -121,6 +127,18 @@ class CreateBatchRequest(BaseModel):
         description="Talko partner API key for this batch's dials (defaults to trunk TALKO_API_KEY). Lets each user dial with their own key.",
     )
 
+    @model_validator(mode="after")
+    def _entries_or_lead_lists(self) -> "CreateBatchRequest":
+        """Reject the request shape with neither source (422, same as the old `entries` min_length=1).
+
+        A `lead_list_ids` that resolves to zero materialized leads still
+        slips past here — the router re-checks the merged, materialized
+        total and answers 400 for that case (a data problem, not a shape one).
+        """
+        if not self.entries and not self.lead_list_ids:
+            raise ValueError("entries or lead_list_ids is required")
+        return self
+
 
 class Batch(BaseModel):
     batch_id: str
@@ -128,6 +146,7 @@ class Batch(BaseModel):
     name: str
     status: BatchStatus = BatchStatus.DRAFT
     entries: List[BatchEntry] = Field(default_factory=list)
+    lead_list_ids: Optional[List[str]] = None
     stats: BatchStats = Field(default_factory=BatchStats)
     schedule_at: Optional[datetime] = None
     calling_hours: Optional[CallingHours] = None

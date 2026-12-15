@@ -18,7 +18,7 @@ from voiceai.core.environment import Environment
 #: FastAPI's own documentation endpoints, the only paths outside the API prefix.
 DOCS_PATHS: frozenset[str] = frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"})
 
-#: Every `METHOD PATH` the single app serves, module and platform alike (138 entries).
+#: Every `METHOD PATH` the single app serves, module and platform alike (143 entries).
 PINNED_ROUTES: frozenset[str] = frozenset(
     {
         "DELETE /api/v1/agent/{agent_id}",
@@ -31,6 +31,7 @@ PINNED_ROUTES: frozenset[str] = frozenset(
         "DELETE /api/v1/integrations/{integration_id}",
         "DELETE /api/v1/integration-templates/{provider}",
         "DELETE /api/v1/knowledgebases/{kb_id}",
+        "DELETE /api/v1/lead-lists/{lead_list_id}",
         "DELETE /api/v1/partner-credentials/{credential_id}",
         "DELETE /api/v1/partner-integrations/{integration_id}",
         "DELETE /api/v1/phone-numbers/{number_id}",
@@ -81,6 +82,9 @@ PINNED_ROUTES: frozenset[str] = frozenset(
         "GET /api/v1/partner-credentials",
         "GET /api/v1/partner-integrations",
         "GET /api/v1/knowledgebases",
+        "GET /api/v1/lead-lists",
+        "GET /api/v1/lead-lists/{lead_list_id}",
+        "GET /api/v1/lead-lists/{lead_list_id}/leads",
         "GET /api/v1/organization",
         "GET /api/v1/oauth/callback",
         "GET /api/v1/org-policies/{org_id}",
@@ -136,6 +140,7 @@ PINNED_ROUTES: frozenset[str] = frozenset(
         "POST /api/v1/integration-templates/{provider}/sync-tools",
         "POST /api/v1/integrations/dcr-register",
         "POST /api/v1/knowledgebases",
+        "POST /api/v1/lead-lists/csv",
         "POST /api/v1/knowledgebases/{kb_id}/attach",
         "POST /api/v1/knowledgebases/{kb_id}/detach",
         "POST /api/v1/calls/simulate",

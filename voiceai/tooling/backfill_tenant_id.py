@@ -106,6 +106,11 @@ DEFAULT_STAMPED_COLLECTIONS: Final[tuple[str, ...]] = (
     # no legacy rows — default rule never matches, harmless (same precedent).
     "integration_org_policies",
     "integration_audit_log",
+    # lead_lists module (Feature 1): rows are stamped from the request tenant
+    # at write time (tenant-scoped views), no legacy rows — default rule
+    # never matches, harmless (same precedent).
+    "lead_lists",
+    "campaign_leads",
 )
 
 #: Collections never tenant-stamped (global security infrastructure).

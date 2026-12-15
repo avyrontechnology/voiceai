@@ -152,6 +152,51 @@ async def test_batch_stop(client):
     assert stop.json()["status"] == "stopped"
 
 
+async def test_batch_create_materializes_lead_list_entries(client):
+    upload = await client.post(
+        "/api/v1/lead-lists/csv",
+        data={"name": "COD leads", "field_mapping": '{"Mobile": "phone", "Full Name": "name"}'},
+        files={"file": ("leads.csv", "Mobile,Full Name\n+911111111111,Asha\n+912222222222,Ravi\n", "text/csv")},
+    )
+    assert upload.status_code == 201, upload.text
+    lead_list_id = upload.json()["data"]["list_id"]
+
+    create = await client.post(
+        "/api/v1/batches",
+        json={"agent_id": "agent-1", "name": "From lead list", "lead_list_ids": [lead_list_id], "delay_scale": 0},
+    )
+    assert create.status_code == 201, create.text
+    batch = create.json()
+    assert batch["lead_list_ids"] == [lead_list_id]
+    assert sorted(entry["to_number"] for entry in batch["entries"]) == ["+911111111111", "+912222222222"]
+    assert batch["stats"]["total"] == 2
+
+
+async def test_batch_create_dedups_manual_entries_against_lead_list(client):
+    upload = await client.post(
+        "/api/v1/lead-lists/csv",
+        data={"name": "Dedup leads", "field_mapping": '{"Mobile": "phone"}'},
+        files={"file": ("leads.csv", "Mobile\n+911111111111\n", "text/csv")},
+    )
+    lead_list_id = upload.json()["data"]["list_id"]
+
+    create = await client.post(
+        "/api/v1/batches",
+        json={
+            "agent_id": "agent-1",
+            "name": "Mixed",
+            "entries": [{"to_number": "+911111111111", "variables": {"name": "Manual"}}],
+            "lead_list_ids": [lead_list_id],
+            "delay_scale": 0,
+        },
+    )
+    assert create.status_code == 201, create.text
+    batch = create.json()
+    # The manual entry wins the collision — only one row for the shared phone.
+    assert len(batch["entries"]) == 1
+    assert batch["entries"][0]["variables"]["name"] == "Manual"
+
+
 async def test_batch_requires_entries(client):
     resp = await client.post("/api/v1/batches", json={"agent_id": "agent-1", "name": "empty", "entries": []})
     assert resp.status_code == 422

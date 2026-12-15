@@ -167,8 +167,12 @@ async def create_tool(
     service: ServiceDep,
 ) -> JSONResponse:
     """Store one tenant tool, internal kind rejected (`platform:write`)."""
-    await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
-    created = await service.create_tool(payload.to_definition())
+    principal = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    created = await service.create_tool(
+        payload.to_definition(),
+        credential_id=payload.credential_id,
+        scope=_owner_scope(principal),
+    )
     return success_response(wire_tool(created), status_code=HTTP_CREATED)
 
 
@@ -182,8 +186,13 @@ async def update_tool(
     service: ServiceDep,
 ) -> JSONResponse:
     """Replace one tenant tool; system rows answer 403 (`platform:write`)."""
-    await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
-    updated, _propagated = await service.update_tool(tool_id, payload.to_definition())
+    principal = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    updated, _propagated = await service.update_tool(
+        tool_id,
+        payload.to_definition(),
+        credential_id=payload.credential_id,
+        scope=_owner_scope(principal),
+    )
     return success_response(wire_tool(updated))
 
 

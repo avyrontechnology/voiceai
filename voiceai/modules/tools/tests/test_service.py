@@ -12,13 +12,40 @@ from voiceai.database.constants import Collections
 from voiceai.database.repository import InMemoryRepository
 from voiceai.database.scoped import TenantScopedRepository
 from voiceai.modules.tools.errors import InvalidToolError, ToolForbiddenError, ToolNotFoundError
-from voiceai.modules.tools.models import ToolDefinition
-from voiceai.modules.tools.repository import ToolsRepository
+from voiceai.modules.tools.models import OwnerScope, PartnerCredential, PartnerIntegration, ToolDefinition
+from voiceai.modules.tools.models import IntegrationTemplate
+from voiceai.modules.tools.repository import ToolsRepository, VaultRepository
 from voiceai.modules.tools.service import ToolsService
 from voiceai.modules.tools.static_methods import build_tool_id, is_system_row
 
 
-def _service(tenant_id: str = "acme", db: InMemoryDatabase | None = None) -> ToolsService:
+def _vault_views(db: InMemoryDatabase, tenant_id: str) -> VaultRepository:
+    """Vault views bound to one tenant (mirrors `test_integrations.py::_repos`)."""
+    return VaultRepository(
+        credentials=TenantScopedRepository(
+            InMemoryRepository[PartnerCredential](db, Collections.PARTNER_CREDENTIALS, PartnerCredential),
+            tenant_id,
+            Collections.PARTNER_CREDENTIALS,
+        ),
+        integrations=TenantScopedRepository(
+            InMemoryRepository[PartnerIntegration](db, Collections.PARTNER_INTEGRATIONS, PartnerIntegration),
+            tenant_id,
+            Collections.PARTNER_INTEGRATIONS,
+        ),
+        templates=TenantScopedRepository(
+            InMemoryRepository[IntegrationTemplate](db, Collections.INTEGRATION_TEMPLATES, IntegrationTemplate),
+            tenant_id,
+            Collections.INTEGRATION_TEMPLATES,
+        ),
+    )
+
+
+def _service(
+    tenant_id: str = "acme",
+    db: InMemoryDatabase | None = None,
+    *,
+    credentials: VaultRepository | None = None,
+) -> ToolsService:
     """Service with system + tenant views (shared db proves isolation)."""
     database = db if db is not None else InMemoryDatabase()
     system = ToolsRepository(
@@ -35,7 +62,7 @@ def _service(tenant_id: str = "acme", db: InMemoryDatabase | None = None) -> Too
             Collections.TOOLS,
         )
     )
-    return ToolsService(system, tenant)
+    return ToolsService(system, tenant, credentials=credentials)
 
 
 def _row(kind: str = "function", name: str = "book", **overrides: object) -> ToolDefinition:
@@ -131,3 +158,84 @@ def test_natural_key_and_system_predicate() -> None:
     assert is_system_row(SYSTEM_TENANT_ID) is True
     assert is_system_row("acme") is False
     assert is_system_row(None) is False
+
+
+# ── credential_id attachment (picker wiring) ──────────────────────────
+
+
+def _credential(**overrides: object) -> PartnerCredential:
+    """A minimal active credential row (id assigned on save)."""
+    fields: dict[str, object] = {
+        "provider": "github",
+        "credential_type": "api_key",
+        "auth_config": {},
+        "encrypted_data": "envelope",
+        "key_version": 1,
+        "owner_org_id": "acme",
+        "binding": "org_shared",
+        "status": "active",
+    }
+    fields.update(overrides)
+    return PartnerCredential(**fields)  # type: ignore[arg-type]
+
+
+async def test_create_tool_with_credential_id_resolves_auth_ref() -> None:
+    """A picker-supplied `credential_id` wins over any raw `auth_ref`."""
+    db = InMemoryDatabase()
+    vault = _vault_views(db, "acme")
+    saved_cred = await vault.save_credential(_credential())
+    service = _service("acme", db, credentials=vault)
+    scope = OwnerScope.from_owner("acme", "acme", "u-1")
+
+    created = await service.create_tool(
+        _row(auth_ref="should-be-overridden"),
+        credential_id=saved_cred.id,
+        scope=scope,
+    )
+
+    assert created.auth_ref == f"cred:{saved_cred.id}"
+
+
+async def test_create_tool_with_unknown_credential_id_fails_closed() -> None:
+    """An unknown/foreign `credential_id` refuses the write, never a bare ref."""
+    service = _service("acme", credentials=_vault_views(InMemoryDatabase(), "acme"))
+    scope = OwnerScope.from_owner("acme", "acme", "u-1")
+
+    with pytest.raises(InvalidToolError, match="unknown or not accessible"):
+        await service.create_tool(_row(), credential_id="nope", scope=scope)
+
+
+async def test_create_tool_with_credential_id_but_no_vault_wired_fails_closed() -> None:
+    """A `credential_id` with no vault view wired refuses, rather than ignoring it."""
+    service = _service("acme")  # credentials=None
+
+    with pytest.raises(InvalidToolError, match="unavailable"):
+        await service.create_tool(_row(), credential_id="cred-1", scope=OwnerScope.from_owner("acme"))
+
+
+async def test_create_tool_without_credential_id_keeps_raw_auth_ref() -> None:
+    """Omitting `credential_id` leaves an existing `auth_ref` untouched (back-compat)."""
+    service = _service("acme", credentials=_vault_views(InMemoryDatabase(), "acme"))
+
+    created = await service.create_tool(_row(auth_ref="cred:manual"))
+
+    assert created.auth_ref == "cred:manual"
+
+
+async def test_update_tool_with_credential_id_resolves_auth_ref() -> None:
+    """Update resolves `credential_id` the same way create does."""
+    db = InMemoryDatabase()
+    vault = _vault_views(db, "acme")
+    saved_cred = await vault.save_credential(_credential())
+    service = _service("acme", db, credentials=vault)
+    scope = OwnerScope.from_owner("acme", "acme", "u-1")
+    created = await service.create_tool(_row())
+
+    updated, _propagated = await service.update_tool(
+        created.tool_id,
+        _row(auth_ref=None),
+        credential_id=saved_cred.id,
+        scope=scope,
+    )
+
+    assert updated.auth_ref == f"cred:{saved_cred.id}"

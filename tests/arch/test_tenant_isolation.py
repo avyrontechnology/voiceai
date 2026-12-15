@@ -101,6 +101,7 @@ TENANT_ID_FLAGGED: frozenset[str] = frozenset(
         "voiceai/modules/voices/models.py",  # spec 0025: tenant-scoped voice rows
         "voiceai/modules/voices/tests/test_service.py",  # spec 0025: isolation pins
         "voiceai/modules/privacy/tests/test_controller.py",  # spec 0071: tenant-stamped principal pins
+        "voiceai/modules/lead_lists/tests/test_controller.py",  # Feature 1: isolation pin
     }
 )
 

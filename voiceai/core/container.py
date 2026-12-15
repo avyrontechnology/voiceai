@@ -623,14 +623,18 @@ def _build_catalog_service(db_client: Any) -> Any:
 
 
 def _build_tools_service(db_client: Any, definitions: Any) -> Any:
-    """Build the tool registry over system + scoped views (spec 0029, slice 1)."""
-    from voiceai.common.tenancy import SYSTEM_TENANT_ID, current_tenant
+    """Build the tool registry over system + scoped views (spec 0029, slice 1).
+
+    Also wires a tenant-scoped `VaultRepository` so `create_tool`/`update_tool`
+    can resolve a picker-supplied `credential_id` into an `auth_ref` pointer.
+    """
+    from voiceai.common.tenancy import SYSTEM_TENANT_ID
     from voiceai.core.db import InMemoryDatabase
     from voiceai.database.constants import Collections
     from voiceai.database.repository import InMemoryRepository, MotorRepository
     from voiceai.database.scoped import TenantScopedRepository
-    from voiceai.modules.tools.models import ToolDefinition
-    from voiceai.modules.tools.repository import ToolsRepository
+    from voiceai.modules.tools.models import IntegrationTemplate, PartnerCredential, PartnerIntegration, ToolDefinition
+    from voiceai.modules.tools.repository import ToolsRepository, VaultRepository
     from voiceai.modules.tools.service import ToolsService
 
     factory = InMemoryRepository if isinstance(db_client, InMemoryDatabase) else MotorRepository
@@ -639,15 +643,28 @@ def _build_tools_service(db_client: Any, definitions: Any) -> Any:
         SYSTEM_TENANT_ID,
         Collections.TOOLS,
     )
-    scoped: Any = TenantScopedRepository(
-        factory(db_client, Collections.TOOLS, ToolDefinition),
-        current_tenant().tenant_id,
-        Collections.TOOLS,
+    scoped: Any = _scoped_collection(db_client, Collections.TOOLS, ToolDefinition)
+    vault_views = VaultRepository(
+        credentials=_scoped_collection(db_client, Collections.PARTNER_CREDENTIALS, PartnerCredential),
+        integrations=_scoped_collection(db_client, Collections.PARTNER_INTEGRATIONS, PartnerIntegration),
+        templates=_scoped_collection(db_client, Collections.INTEGRATION_TEMPLATES, IntegrationTemplate),
     )
     link = _AgentToolLinks(definitions=definitions)
-    tools = ToolsService(ToolsRepository(system), ToolsRepository(scoped), agent_links=link)
+    tools = ToolsService(ToolsRepository(system), ToolsRepository(scoped), agent_links=link, credentials=vault_views)
     link.bind(tools)
     return tools
+
+
+def _build_lead_lists_service(db_client: Any) -> Any:
+    """Build the lead_lists service over scoped `lead_lists`/`campaign_leads` views (Feature 1)."""
+    from voiceai.database.constants import Collections
+    from voiceai.modules.lead_lists.models import CampaignLead, LeadList
+    from voiceai.modules.lead_lists.repository import LeadListsRepository
+    from voiceai.modules.lead_lists.service import LeadListsService
+
+    lists_view = _scoped_collection(db_client, Collections.LEAD_LISTS, LeadList)
+    leads_view = _scoped_collection(db_client, Collections.CAMPAIGN_LEADS, CampaignLead)
+    return LeadListsService(LeadListsRepository(lists_view, leads_view))
 
 
 def _build_credential_vault(environment: Any) -> Any:
@@ -1361,6 +1378,7 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     # Chat Module: per-request tenant view (spec 0038, Phase C). Factory,
     # never Singleton — same pinning hazard as the other scoped views.
     chat_service = providers.Factory(_build_chat_service, db_client, agent_definitions)
+    lead_lists_service = providers.Factory(_build_lead_lists_service, db_client)
 
     # Voice Module
     voice_call_service = providers.Factory(
@@ -1457,6 +1475,7 @@ def build_container(env: Environment | None = None) -> VoiceAIContainer:
             "voiceai.modules.integrations.controller",
             "voiceai.modules.automation.controller",
             "voiceai.modules.executions.controller",
+            "voiceai.modules.lead_lists.controller",
         ]
     )
 

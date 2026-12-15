@@ -20,8 +20,8 @@ from voiceai.common.logger import get_logger
 from voiceai.modules.tools import constants as C
 from voiceai.modules.tools.errors import InvalidToolError
 from voiceai.modules.tools.exceptions import ensure_system_immutable, ensure_tool_found
-from voiceai.modules.tools.models import ToolDefinition
-from voiceai.modules.tools.repository import ToolsRepository
+from voiceai.modules.tools.models import OwnerScope, ToolDefinition
+from voiceai.modules.tools.repository import ToolsRepository, VaultRepository
 from voiceai.modules.tools.seed import seed_entries
 from voiceai.modules.tools.static_methods import build_tool_id
 from voiceai.modules.tools.utils import seed_tools
@@ -96,6 +96,11 @@ class ToolsService:
             seam — see `AgentToolLink`). `None` in test/dev compositions: the
             cascade reports 0 and deletes proceed unverified, both
             warning-logged. Production MUST wire it (integrator, per-request).
+        credentials: The tenant-scoped vault view, for resolving a
+            `credential_id` into an `auth_ref` on create/update. `None` in
+            compositions that never attach a credential this way — a
+            `credential_id` then fails closed (`InvalidToolError`) rather than
+            silently writing an unvalidated ref.
     """
 
     def __init__(
@@ -104,10 +109,12 @@ class ToolsService:
         tenant: ToolsRepository,
         *,
         agent_links: AgentToolLink | None = None,
+        credentials: VaultRepository | None = None,
     ) -> None:
         self._system = system
         self._tenant = tenant
         self._agent_links = agent_links
+        self._credentials = credentials
 
     async def list_tools(self, *, kind: str | None = None) -> list[ToolDefinition]:
         """List system + own-tenant rows, tenant rows winning id ties.
@@ -185,24 +192,81 @@ class ToolsService:
                 details={"kind": kind},
             )
 
-    async def create_tool(self, tool: ToolDefinition) -> ToolDefinition:
+    async def _resolve_credential_ref(self, credential_id: str | None, scope: OwnerScope | None) -> str | None:
+        """Turn a picker-supplied `credential_id` into an `auth_ref` pointer.
+
+        A `None` id is a no-op (callers keep whatever raw `auth_ref` the
+        payload carried). A given id must resolve to a credential visible in
+        `scope` on the manage-listing path (spec 0081) — this is validation
+        only, never execution, so legacy (`binding=None`) rows are visible
+        here too.
+
+        Args:
+            credential_id: The vault row id the picker attached, or `None`.
+            scope: The caller's owner scope (required when `credential_id`
+                is given — a missing scope is a wiring bug, not a 404).
+
+        Returns:
+            `cred:<id>`, or `None` when `credential_id` is `None`.
+
+        Raises:
+            InvalidToolError: No vault view is wired, or the id is unknown,
+                foreign, or out of scope — fails closed, never a bare write.
+        """
+        if credential_id is None:
+            return None
+        if self._credentials is None or scope is None:
+            raise InvalidToolError(
+                "Credential attachment is unavailable in this deployment.",
+                details={"credential_id": credential_id},
+            )
+        row = await self._credentials.get_credential_in_scope(credential_id, scope, for_execution=False)
+        if row is None or row.id is None:
+            raise InvalidToolError(
+                f"Credential {credential_id!r} is unknown or not accessible.",
+                details={"credential_id": credential_id},
+            )
+        return f"{C.AUTH_REF_PREFIX}{row.id}"
+
+    async def create_tool(
+        self,
+        tool: ToolDefinition,
+        *,
+        credential_id: str | None = None,
+        scope: OwnerScope | None = None,
+    ) -> ToolDefinition:
         """Store one tenant row (open kinds only — see below).
 
         Args:
             tool: The row (id + tenant stamped here, not by callers).
+            credential_id: A vault row to attach as this tool's `auth_ref`,
+                overriding any raw `auth_ref` the row already carries.
+            scope: The caller's owner scope (required when `credential_id`
+                is given).
 
         Returns:
             The persisted row.
 
         Raises:
             InvalidToolError: When `kind` is `internal` (code review owns it)
-                or anything outside `function`/`webhook`.
+                or anything outside `function`/`webhook`, or `credential_id`
+                does not resolve in `scope`.
         """
         self._ensure_writable_kind(tool.kind)
         tool.tool_id = build_tool_id(tool.kind, tool.name)
+        resolved_ref = await self._resolve_credential_ref(credential_id, scope)
+        if resolved_ref is not None:
+            tool.auth_ref = resolved_ref
         return await self._tenant.save_tool(tool)
 
-    async def update_tool(self, tool_id: str, tool: ToolDefinition) -> tuple[ToolDefinition, int]:
+    async def update_tool(
+        self,
+        tool_id: str,
+        tool: ToolDefinition,
+        *,
+        credential_id: str | None = None,
+        scope: OwnerScope | None = None,
+    ) -> tuple[ToolDefinition, int]:
         """Replace one tenant row, bump its version, cascade to attached agents.
 
         Live-link (spec 0046, Slice A): the stored `tools_version` increments by
@@ -226,6 +290,10 @@ class ToolsService:
             tool_id: The `{kind}:{name}` path key (pins the row id).
             tool: The replacement row (id + version re-stamped here, not by
                 callers).
+            credential_id: A vault row to attach as this tool's `auth_ref`,
+                overriding any raw `auth_ref` the row already carries.
+            scope: The caller's owner scope (required when `credential_id`
+                is given).
 
         Returns:
             `(saved, propagated)`: the persisted row and the number of agents
@@ -234,7 +302,8 @@ class ToolsService:
         Raises:
             ToolNotFoundError: When no visible row exists.
             ToolForbiddenError: When the row is system-owned.
-            InvalidToolError: When `kind` is `internal`.
+            InvalidToolError: When `kind` is `internal`, or `credential_id`
+                does not resolve in `scope`.
         """
         existing = await self._system.get_tool(tool_id)
         ensure_system_immutable(existing is not None, tool_id)
@@ -242,6 +311,9 @@ class ToolsService:
         self._ensure_writable_kind(tool.kind)
         tool.tool_id = tool_id
         tool.tools_version = stored.tools_version + 1
+        resolved_ref = await self._resolve_credential_ref(credential_id, scope)
+        if resolved_ref is not None:
+            tool.auth_ref = resolved_ref
         saved = await self._tenant.save_tool(tool)
         propagated = await self._propagate_tool_change(tool_id)
         logger.info(

@@ -96,6 +96,10 @@ class Collections(str, Enum):
     #: GDPR privacy audit trail (spec 0072): one row per subject-rights action
     #: (access/rectification/erasure), so the act itself is provable.
     PRIVACY_AUDIT_LOG = "privacy_audit_log"
+    #: Campaign lead lists (lead_lists module): one row per uploaded list, plus
+    #: one row per lead. New collections, no migration.
+    LEAD_LISTS = "lead_lists"
+    CAMPAIGN_LEADS = "campaign_leads"
 
 
 # Repository error text and the detail keys attached to it. Messages stay generic on purpose:

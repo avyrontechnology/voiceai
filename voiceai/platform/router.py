@@ -6,7 +6,7 @@ router into its module.
 """
 
 import asyncio
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -107,6 +107,23 @@ def get_store(request: Request) -> MemoryStore:
     return platform_store_of(request.app)
 
 
+def get_lead_lists_service(request: Request) -> Any:  # why: a duck-typed read port, platform -> lead_lists only
+    """Resolve the lead_lists module's service for this request (Feature 1).
+
+    `voiceai.platform` depends on `voiceai.modules.lead_lists` here, never
+    the reverse — the lead_lists module itself never imports `platform`
+    (AGENTS.md §3.1 layer contract: `platform` is legacy from a module's
+    side, so only a container-resolved dependency, never a direct import,
+    may cross back the other way).
+    """
+    from voiceai.common.constants import CONTAINER_STATE_ATTR
+
+    container = getattr(request.app.state, CONTAINER_STATE_ATTR, None)
+    if container is None:  # why: the app always stages one; absent means unwired
+        raise HTTPException(status_code=503, detail="Container unavailable")
+    return container.lead_lists_service()
+
+
 def get_executions(request: Request) -> Any:  # why: a duck-typed read port until batches migrates
     """Resolve the executions module's service for this request (spec 0080).
 
@@ -135,16 +152,42 @@ calls_router = APIRouter(prefix="/calls", tags=["Calls"])
 batches_router = APIRouter(prefix="/batches", tags=["Batches"])
 
 
+async def _materialized_entries(payload: CreateBatchRequest, lead_lists_service: Any) -> List[BatchEntry]:
+    """Merge `payload.entries` with every `lead_list_ids` lead, deduped by phone.
+
+    Manual entries win a collision (they are listed first and the dedup set
+    is seeded from them before the lead-list rows are walked), capped at the
+    existing 1000-entry limit either way.
+    """
+    entries = list(payload.entries)
+    if payload.lead_list_ids:
+        seen = {entry.to_number for entry in entries}
+        for row in await lead_lists_service.materialize_entries(payload.lead_list_ids):
+            to_number = row["to_number"]
+            if to_number in seen:
+                continue
+            seen.add(to_number)
+            entries.append(BatchEntry(to_number=to_number, variables=row.get("variables", {})))
+    return entries[:1000]
+
+
 @batches_router.post("", response_model=Batch, status_code=201)
-async def create_batch(payload: CreateBatchRequest, store: MemoryStore = Depends(get_store),
+async def create_batch(
+    payload: CreateBatchRequest,
+    store: MemoryStore = Depends(get_store),
+    lead_lists_service: Any = Depends(get_lead_lists_service),
     _auth: Principal = Depends(require_scope("batches:write")),
 ) -> Batch:
+    entries = await _materialized_entries(payload, lead_lists_service)
+    if not entries:
+        raise HTTPException(status_code=400, detail="Batch requires at least one entry or lead_list_ids")
     batch = Batch(
         batch_id=new_id("batch"),
         agent_id=payload.agent_id,
         name=payload.name,
         status=BatchStatus.SCHEDULED if payload.schedule_at else BatchStatus.DRAFT,
-        entries=list(payload.entries),
+        entries=entries,
+        lead_list_ids=payload.lead_list_ids,
         schedule_at=payload.schedule_at,
         calling_hours=payload.calling_hours,
         provider=payload.provider,
