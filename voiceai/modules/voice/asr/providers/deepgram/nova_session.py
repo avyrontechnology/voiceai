@@ -165,8 +165,13 @@ async def get_http_transcription(self: DeepgramTranscriber, audio_data: bytes) -
     async with self.session as session:
         async with session.post(self.api_url, data=audio_data, headers=headers) as response:
             response_data = await response.json()
+            if "results" not in response_data:
+                # A non-200 or otherwise malformed response has no "results" key (e.g. a
+                # too-short/invalid audio blob) — skip this turn instead of killing the call.
+                logger.error(f"Deepgram HTTP transcription returned no results (status={response.status}): {response_data}")
+                return create_ws_data_packet("", self.meta_info)
             transcript = response_data["results"]["channels"][0]["alternatives"][0]["transcript"]
-            cast("dict[str, Any]", self.meta_info)["transcriber_duration"] = response_data["metadata"]["duration"]
+            cast("dict[str, Any]", self.meta_info)["transcriber_duration"] = response_data.get("metadata", {}).get("duration", 0)
             return create_ws_data_packet(transcript, self.meta_info)
 
 
