@@ -8,6 +8,7 @@ Tenant-stamped rows in the `chat_sessions` collection; `id` is pinned to the
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -15,20 +16,43 @@ from voiceai.common.datetime_utils import utc_now
 from voiceai.database.base import BaseFields
 from voiceai.modules.chat.constants import ChatRole as ChatRole
 
-__all__ = ["ChatMessage", "ChatRole", "ChatSession"]
+__all__ = ["ChatMessage", "ChatRole", "ChatSession", "ChatToolCall"]
+
+
+class ChatToolCall(BaseModel):
+    """One tool invocation the model requested (OpenAI tool-call shape, trimmed).
+
+    Attributes:
+        id: The model-minted call id — a `tool`-role reply message echoes it
+            back as `tool_call_id` (OpenAI's own correlation contract).
+        tool_id: Canonical executed id (what the LLM saw as the function name).
+        arguments: Parsed call arguments (never the raw, possibly-truncated
+            JSON string a streamed call accumulates).
+    """
+
+    id: str = Field(..., min_length=1)
+    tool_id: str = Field(..., min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)  # why: call arguments are free-form JSON
 
 
 class ChatMessage(BaseModel):
     """One stored turn in a chat session.
 
     Attributes:
-        role: Who spoke (`user` or `assistant`).
-        content: The turn text, verbatim.
+        role: Who spoke (`user`, `assistant`, or `tool`).
+        content: The turn text. Blank for an `assistant` turn that only
+            carries `tool_calls` (OpenAI sends no text there), or for a
+            `tool` turn whose result is empty.
+        tool_calls: Set on an `assistant` turn that called tools instead of
+            (or alongside) replying with text.
+        tool_call_id: Set on a `tool` turn — the id of the call it answers.
         ts: When the turn was appended, timezone-aware UTC.
     """
 
     role: ChatRole
-    content: str = Field(..., min_length=1)
+    content: str = ""
+    tool_calls: list[ChatToolCall] | None = None
+    tool_call_id: str | None = None
     ts: datetime = Field(default_factory=utc_now)
 
 

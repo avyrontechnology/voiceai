@@ -24,7 +24,9 @@ HISTORY_WINDOW: Final[int] = 20
 SESSION_ID_PREFIX: Final[str] = "ses"
 
 #: Turn roles stored in a session (the LLM system prompt rides the wire only, never the store).
-ChatRole = Literal["user", "assistant"]
+#: `tool` carries one tool's result back to the model (OpenAI tool-turn contract);
+#: an `assistant` turn with no text and only `tool_calls` set is the call itself.
+ChatRole = Literal["user", "assistant", "tool"]
 
 #: The channel a definitions record must serve for the chat path to accept it.
 CHAT_CHANNEL: Final[str] = "chat"
@@ -33,14 +35,38 @@ CHAT_CHANNEL: Final[str] = "chat"
 #: absence means the legacy voice-only agent, which is a 400 here, not a 404).
 DEFAULT_CHANNELS: Final[tuple[str, ...]] = ("voice",)
 
-#: SSE transport: fixed-size reply slices stream as `data:` frames plus terminal `[DONE]`.
+#: SSE transport: real token-by-token frames, typed by `event:` so a tool-call/
+#: tool-result can ride the same stream as token text (spec 0038 Phase D).
 SSE_MEDIA_TYPE: Final[str] = "text/event-stream"
 SSE_DATA_PREFIX: Final[str] = "data:"
+SSE_EVENT_PREFIX: Final[str] = "event:"
 SSE_DONE_MARKER: Final[str] = "[DONE]"
-SSE_CHUNK_SIZE: Final[int] = 120
+
+#: SSE event types (the `event:` line). `token` carries one `data` text delta;
+#: `tool_call`/`tool_result` surface guarded execution without leaking args/payloads
+#: the client has no business seeing; `error` ends the stream opaquely (spec 0038 Phase D —
+#: once headers flip to `text/event-stream` a failure can no longer become an HTTP status).
+SSE_EVENT_TOKEN: Final[str] = "token"
+SSE_EVENT_TOOL_CALL: Final[str] = "tool_call"
+SSE_EVENT_TOOL_RESULT: Final[str] = "tool_result"
+SSE_EVENT_ERROR: Final[str] = "error"
+SSE_EVENT_DONE: Final[str] = "done"
 
 #: LLM turn budget: the port owns its own bounds, this caps a hung runner (AGENTS.md §4).
 CHAT_LLM_TIMEOUT_S: Final[float] = 30.0
+
+#: Tool-calling loop budget: one LLM call executing tool calls and feeding results
+#: back counts as one iteration. Caps a model that never stops calling tools.
+MAX_TOOL_LOOP_ITERATIONS: Final[int] = 5
+
+#: Agent-config keys for the attached tool refs (`agents/models/tools.py::ToolModel`),
+#: read the same top-level-then-first-task way `extract_chat_model` reads the model.
+API_TOOLS_KEY: Final[str] = "api_tools"
+TOOL_REFS_KEY: Final[str] = "tool_refs"
+
+#: Client-visible message for a tool call the executor refused or failed —
+#: the executor's own AppError detail never reaches the wire verbatim.
+TOOL_CALL_FAILED_MESSAGE: Final[str] = "Tool call failed"
 
 #: Document field carrying the owning agent (repository filter, never user input).
 AGENT_ID_FIELD: Final[str] = "agent_id"
@@ -60,6 +86,7 @@ MESSAGE_CONTENT_KEY: Final[str] = "content"
 ROLE_SYSTEM: Final[str] = "system"
 ROLE_USER: Final[ChatRole] = "user"
 ROLE_ASSISTANT: Final[ChatRole] = "assistant"
+ROLE_TOOL: Final[ChatRole] = "tool"
 
 #: Response header surfacing the resumed/minted session id beside the SSE frames,
 #: so a client can continue the conversation (spec pins the service return, not

@@ -92,16 +92,21 @@ class FakeSessions(ChatSessionsRepository):
 
 
 class FakeComplete:
-    """`ChatLlmPort` double answering canned text and recording each turn's call."""
+    """`ChatStreamPort` double streaming one canned token, recording each turn's call."""
 
     def __init__(self, text: str = REPLY_TEXT) -> None:
         self.text = text
         self.calls: list[list[dict[str, Any]]] = []
 
-    async def __call__(self, messages: list[dict[str, Any]], model: str | None = None) -> str:
-        """Record the turn's messages and answer the canned reply."""
+    async def __call__(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        model: str | None = None,
+    ) -> Any:
+        """Record the turn's messages and stream the canned reply as one token."""
         self.calls.append(list(messages))
-        return self.text
+        yield {"type": "token", "text": self.text}
 
 
 class _Auth:
@@ -139,7 +144,7 @@ def _client(
     """
     store = FakeSessions()
     complete = FakeComplete()
-    service = ChatService(repository=store, definitions=FakeDefinitions(records), complete=complete)
+    service = ChatService(repository=store, definitions=FakeDefinitions(records), stream=complete)
     env = Environment()
     container = build_container(env)
     container.chat_service.override(providers.Object(service))

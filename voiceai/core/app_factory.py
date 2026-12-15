@@ -50,6 +50,52 @@ CORS_ALLOW_HEADERS: Final[tuple[str, ...]] = ("Authorization", "Content-Type", R
 #: Exposed so a browser client can read back the id it was assigned and quote it in a report.
 CORS_EXPOSE_HEADERS: Final[tuple[str, ...]] = (REQUEST_ID_HEADER,)
 
+#: Headers the public widget chat route accepts — never `Authorization` (that would
+#: imply a credential this policy explicitly has none of).
+WIDGET_CORS_ALLOW_HEADERS: Final[tuple[str, ...]] = ("Content-Type", "X-Widget-Secret", REQUEST_ID_HEADER)
+
+
+class _ScopedCORSMiddleware:
+    """Dispatch to one of two independent CORS policies by path, decided before either runs.
+
+    Starlette's `CORSMiddleware` is not path-aware: for any `OPTIONS` request
+    it recognizes as a preflight, it answers *itself* and never calls the
+    downstream app at all — so a single global instance can never serve two
+    origin policies for two path families (mounting a sub-app doesn't help
+    either; a parent's middleware still wraps everything routed through it,
+    preflight included). This picks the policy by `scope["path"]` first, then
+    hands off to a `CORSMiddleware` configured only for that policy — so the
+    public widget route's wide-open, non-credentialed policy can never leak
+    onto the console's credentialed, exact-origin one, or vice versa.
+
+    Args:
+        app: The downstream ASGI app (the rest of the middleware stack/router).
+        public_prefix: Path prefix routed to `public_kwargs`'s policy.
+        public_kwargs: `CORSMiddleware` kwargs for `public_prefix` — always
+            installed, independent of whether the main policy is configured.
+        main_kwargs: `CORSMiddleware` kwargs for every other path, or `None`
+            to install no CORS at all there (mirrors `_add_cors`'s "absent
+            when unconfigured" behavior for the main app).
+    """
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        public_prefix: str,
+        public_kwargs: dict[str, Any],
+        main_kwargs: dict[str, Any] | None,
+    ) -> None:
+        self._public_prefix = public_prefix
+        self._public_app = CORSMiddleware(app, **public_kwargs)
+        self._main_app = CORSMiddleware(app, **main_kwargs) if main_kwargs is not None else app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"].startswith(self._public_prefix):
+            await self._public_app(scope, receive, send)
+        else:
+            await self._main_app(scope, receive, send)
+
 
 def platform_store_of(app: FastAPI) -> Any:  # why: the store is a legacy duck-typed surface
     """Return the platform store an app serves the frozen platform routers from.
@@ -262,30 +308,51 @@ def _build_lifespan(container: VoiceAIContainer) -> Lifespan[FastAPI]:
 
 
 def _add_cors(app: FastAPI, env: Environment) -> None:
-    """Install CORS, but only when an explicit origin allowlist exists.
+    """Install CORS: the main app's credentialed policy, plus the public widget policy.
 
+    The main policy installs only when an explicit origin allowlist exists.
     On starlette 0.35.1, `allow_origins=["*"]` with `allow_credentials=True` is **not**
     neutralised by browsers: the middleware reflects the concrete requesting origin, so a
     wildcard would grant every site on the web credentialed access. That is why the
     `Environment` model rejects wildcards and non-origin entries on every construction path,
     why this function re-checks the list at the point it takes effect (covering
-    `model_copy(update=...)`, which skips pydantic validators), and why the middleware is
+    `model_copy(update=...)`, which skips pydantic validators), and why the main policy is
     simply absent when the list is empty (AGENTS.md §4).
+
+    The public widget policy (spec 0038 Phase E) is the deliberate exception to all of
+    that: `allow_origins=["*"]` with `allow_credentials=False`, scoped by path to
+    `WIDGET_PUBLIC_PATH_PREFIX` only (`_ScopedCORSMiddleware`) — safe specifically
+    *because* there is no credential for a wide-open origin to ride. It installs
+    unconditionally, independent of `allowed_origins`, since an embeddable widget must
+    work even in a deployment with no browser console configured at all.
 
     Args:
         app: The application being built.
         env: The configuration carrying `allowed_origins`.
     """
-    if not env.allowed_origins:
-        return
-    ensure_exact_origins(env.allowed_origins)
+    from voiceai.modules.widget.constants import WIDGET_PUBLIC_PATH_PREFIX
+
+    main_kwargs: dict[str, Any] | None = None
+    if env.allowed_origins:
+        ensure_exact_origins(env.allowed_origins)
+        main_kwargs = {
+            "allow_origins": list(env.allowed_origins),
+            "allow_credentials": True,
+            "allow_methods": list(CORS_ALLOW_METHODS),
+            "allow_headers": list(CORS_ALLOW_HEADERS),
+            "expose_headers": list(CORS_EXPOSE_HEADERS),
+        }
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(env.allowed_origins),
-        allow_credentials=True,
-        allow_methods=list(CORS_ALLOW_METHODS),
-        allow_headers=list(CORS_ALLOW_HEADERS),
-        expose_headers=list(CORS_EXPOSE_HEADERS),
+        _ScopedCORSMiddleware,
+        public_prefix=WIDGET_PUBLIC_PATH_PREFIX,
+        public_kwargs={
+            "allow_origins": ["*"],
+            "allow_credentials": False,
+            "allow_methods": ["POST", "OPTIONS"],
+            "allow_headers": list(WIDGET_CORS_ALLOW_HEADERS),
+            "expose_headers": list(CORS_EXPOSE_HEADERS),
+        },
+        main_kwargs=main_kwargs,
     )
 
 
@@ -345,5 +412,14 @@ def create_app(
 
     for router in single_app_routers():
         app.include_router(router, prefix=API_PREFIX)
+
+    # Spec 0038 Phase E: the public widget chat route is mounted directly, not through
+    # the `ALL_MODULES` loop above — its path IS the exact prefix `_add_cors` scopes the
+    # public, non-credentialed CORS policy to (see `_ScopedCORSMiddleware`), so it must
+    # never ride under the generic `API_PREFIX` composition every other module uses.
+    from voiceai.modules.widget.constants import WIDGET_PUBLIC_PATH_PREFIX
+    from voiceai.modules.widget.controller import public_router as widget_public_router
+
+    app.include_router(widget_public_router, prefix=WIDGET_PUBLIC_PATH_PREFIX)
 
     return app

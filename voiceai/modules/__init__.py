@@ -56,6 +56,7 @@ from voiceai.modules import (  # noqa: E402
     voices,
     wallet,
     webhooks,
+    widget,
 )
 
 # Registration order is landing order; voice mounts an empty router until spec 0004 step B14.
@@ -77,6 +78,7 @@ ALL_MODULES: tuple[ModuleDef, ...] = (
     automation.MODULE,
     executions.MODULE,
     lead_lists.MODULE,
+    widget.MODULE,
 )
 
 __all__ = ["ALL_MODULES", "ModuleDef"]

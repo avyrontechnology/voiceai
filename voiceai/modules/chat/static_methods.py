@@ -7,12 +7,13 @@ unit-testable in isolation. Anything reading the time or the store lives in
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from voiceai.modules.chat import constants as C
 from voiceai.modules.chat.models import ChatMessage
 
-__all__ = ["build_system_text", "cap_messages", "extract_chat_model", "to_llm_messages"]
+__all__ = ["build_system_text", "cap_messages", "extract_chat_model", "extract_tool_refs", "to_llm_messages"]
 
 
 def cap_messages(messages: list[ChatMessage], limit: int = C.MAX_HISTORY) -> list[ChatMessage]:
@@ -95,7 +96,24 @@ def build_system_text(
     return text
 
 
-def to_llm_messages(messages: list[ChatMessage], system_text: str) -> list[dict[str, str]]:
+def _to_llm_message(message: ChatMessage) -> dict[str, Any]:  # why: the LLM wire seam is free-form message dicts
+    """Shape one stored turn into its OpenAI wire dict (tool-calls contract, spec 0038 Phase D)."""
+    wire: dict[str, Any] = {C.MESSAGE_ROLE_KEY: message.role, C.MESSAGE_CONTENT_KEY: message.content}
+    if message.tool_calls:
+        wire["tool_calls"] = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.tool_id, "arguments": json.dumps(call.arguments)},
+            }
+            for call in message.tool_calls
+        ]
+    if message.tool_call_id is not None:
+        wire["tool_call_id"] = message.tool_call_id
+    return wire
+
+
+def to_llm_messages(messages: list[ChatMessage], system_text: str) -> list[dict[str, Any]]:
     """Shape stored turns into LLM wire dicts, system prompt first.
 
     Args:
@@ -103,10 +121,44 @@ def to_llm_messages(messages: list[ChatMessage], system_text: str) -> list[dict[
         system_text: The system prompt heading the call.
 
     Returns:
-        `[{"role": "system", ...}, {"role": "user"|"assistant", ...}, ...]`.
+        `[{"role": "system", ...}, {"role": "user"|"assistant"|"tool", ...}, ...]`,
+        an `assistant` tool-calls turn carrying `tool_calls` and a `tool` turn
+        carrying `tool_call_id` (OpenAI's own correlation contract).
     """
-    wire: list[dict[str, str]] = [{C.MESSAGE_ROLE_KEY: C.ROLE_SYSTEM, C.MESSAGE_CONTENT_KEY: system_text}]
-    wire.extend(
-        {C.MESSAGE_ROLE_KEY: message.role, C.MESSAGE_CONTENT_KEY: message.content} for message in messages
-    )
+    wire: list[dict[str, Any]] = [{C.MESSAGE_ROLE_KEY: C.ROLE_SYSTEM, C.MESSAGE_CONTENT_KEY: system_text}]
+    wire.extend(_to_llm_message(message) for message in messages)
     return wire
+
+
+def extract_tool_refs(config: dict[str, Any]) -> list[str]:  # why: the engine seam is raw agent-config dicts
+    """Pick the attached tool-ref ids for a chat turn from the agent config.
+
+    Mirrors `extract_chat_model`'s precedence: top-level `tool_refs` wins;
+    otherwise the first task carrying `tools_config.api_tools.tool_refs` wins
+    (the same `agents/models/tools.py::ToolModel.tool_refs` shape voice reads).
+
+    Args:
+        config: The stored agent configuration.
+
+    Returns:
+        Canonical tool ids, or an empty list when the config names none.
+    """
+    top_level = config.get(C.TOOL_REFS_KEY)
+    if isinstance(top_level, list) and top_level:
+        return [ref for ref in top_level if isinstance(ref, str)]
+    tasks = config.get(C.TASKS_KEY)
+    if not isinstance(tasks, list):
+        return []
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        tools_config = task.get(C.TOOLS_CONFIG_KEY)
+        if not isinstance(tools_config, dict):
+            continue
+        api_tools = tools_config.get(C.API_TOOLS_KEY)
+        if not isinstance(api_tools, dict):
+            continue
+        refs = api_tools.get(C.TOOL_REFS_KEY)
+        if isinstance(refs, list) and refs:
+            return [ref for ref in refs if isinstance(ref, str)]
+    return []

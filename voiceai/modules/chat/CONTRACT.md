@@ -10,4 +10,4 @@ Owner: `squad-platform`.
 ## Events
 
 - in: chat turns (HTTP SSE).
-- out: assistant frames + terminal `[DONE]`.
+- out: typed SSE frames (`event: token|tool_call|tool_result|error|done`, one JSON object per `data:` line) + terminal `data: [DONE]` (spec 0038 Phase D).

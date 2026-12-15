@@ -100,6 +100,9 @@ class Collections(str, Enum):
     #: one row per lead. New collections, no migration.
     LEAD_LISTS = "lead_lists"
     CAMPAIGN_LEADS = "campaign_leads"
+    #: One row per agent with an embeddable widget enabled (widget module,
+    #: spec 0038 Phase D follow-on). New collection, no migration.
+    AGENT_WIDGET_SECRETS = "agent_widget_secrets"
 
 
 # Repository error text and the detail keys attached to it. Messages stay generic on purpose:

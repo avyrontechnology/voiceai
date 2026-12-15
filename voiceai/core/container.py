@@ -667,6 +667,25 @@ def _build_lead_lists_service(db_client: Any) -> Any:
     return LeadListsService(LeadListsRepository(lists_view, leads_view))
 
 
+def _build_widget_service(db_client: Any, definitions: Any) -> Any:
+    """Build the widget service: `_scoped_collection`'s admin view plus a raw hash-lookup view.
+
+    The public chat route authenticates before any tenant is known, so its
+    lookup needs the bare driver repository too — never `TenantScopedRepository`.
+    """
+    from voiceai.core.db import InMemoryDatabase
+    from voiceai.database.constants import Collections
+    from voiceai.database.repository import InMemoryRepository, MotorRepository
+    from voiceai.modules.widget.models import AgentWidgetSecret
+    from voiceai.modules.widget.repository import WidgetSecretsRepository
+    from voiceai.modules.widget.service import WidgetService
+
+    factory = InMemoryRepository if isinstance(db_client, InMemoryDatabase) else MotorRepository
+    unscoped = factory(db_client, Collections.AGENT_WIDGET_SECRETS, AgentWidgetSecret)
+    scoped = _scoped_collection(db_client, Collections.AGENT_WIDGET_SECRETS, AgentWidgetSecret)
+    return WidgetService(WidgetSecretsRepository(scoped, unscoped), definitions=definitions)
+
+
 def _build_credential_vault(environment: Any) -> Any:
     """Build the AES-GCM credential vault (spec 0056, Phase-2).
 
@@ -1245,33 +1264,26 @@ class _AgentToolLinks:
         return propagated
 
 
-def _build_chat_service(db_client: Any, definitions: Any) -> Any:
-    """Build the chat service over a scoped sessions view (spec 0038, Phase C).
+def _build_chat_service(db_client: Any, definitions: Any, tools_service: Any, tool_executor: Any) -> Any:
+    """Build the chat service over a scoped sessions view (spec 0038, Phase D).
 
-    Called per request (Factory): the tenant binds at construction. The LLM
-    turn runner is the shared single-turn completer (history passes inline
-    each turn, so no sessionful LLM client is needed).
+    Tool execution goes through the same per-request `tool_executor` the
+    tools module's MCP route uses — never a chat-local shortcut.
     """
-    from voiceai.core.db import InMemoryDatabase
     from voiceai.database.constants import Collections
-    from voiceai.database.repository import InMemoryRepository, MotorRepository
-    from voiceai.database.scoped import TenantScopedRepository
-    from voiceai.modules.chat.adapters.llm import complete_chat_turn
+    from voiceai.modules.chat.adapters.llm import stream_chat_turn
+    from voiceai.modules.chat.adapters.tools import ChatToolsCatalog
     from voiceai.modules.chat.models import ChatSession
     from voiceai.modules.chat.repository import ChatSessionsRepository
     from voiceai.modules.chat.service import ChatService
 
-    factory = InMemoryRepository if isinstance(db_client, InMemoryDatabase) else MotorRepository
-    current = current_tenant().tenant_id
-    scoped: Any = TenantScopedRepository(
-        factory(db_client, Collections.CHAT_SESSIONS, ChatSession),
-        current,
-        Collections.CHAT_SESSIONS,
-    )
+    scoped = _scoped_collection(db_client, Collections.CHAT_SESSIONS, ChatSession)
     return ChatService(
         repository=ChatSessionsRepository(scoped),
         definitions=definitions,
-        complete=complete_chat_turn,
+        stream=stream_chat_turn,
+        tools_catalog=ChatToolsCatalog(tools_service),
+        tool_executor=tool_executor,
     )
 
 
@@ -1375,10 +1387,11 @@ class VoiceAIContainer(containers.DeclarativeContainer):
         tools=tools_service,
     )
 
-    # Chat Module: per-request tenant view (spec 0038, Phase C). Factory,
-    # never Singleton — same pinning hazard as the other scoped views.
-    chat_service = providers.Factory(_build_chat_service, db_client, agent_definitions)
+    # Chat/lead_lists/widget: per-request tenant views (Factory, never
+    # Singleton — same pinning hazard as every other scoped view above).
+    chat_service = providers.Factory(_build_chat_service, db_client, agent_definitions, tools_service, tool_executor)
     lead_lists_service = providers.Factory(_build_lead_lists_service, db_client)
+    widget_service = providers.Factory(_build_widget_service, db_client, agent_definitions)
 
     # Voice Module
     voice_call_service = providers.Factory(
@@ -1476,6 +1489,7 @@ def build_container(env: Environment | None = None) -> VoiceAIContainer:
             "voiceai.modules.automation.controller",
             "voiceai.modules.executions.controller",
             "voiceai.modules.lead_lists.controller",
+            "voiceai.modules.widget.controller",
         ]
     )
 

@@ -111,6 +111,10 @@ DEFAULT_STAMPED_COLLECTIONS: Final[tuple[str, ...]] = (
     # never matches, harmless (same precedent).
     "lead_lists",
     "campaign_leads",
+    # widget module (spec 0038 Phase E): rows are stamped from the request
+    # tenant at write time (tenant-scoped admin view), no legacy rows —
+    # default rule never matches, harmless (same precedent).
+    "agent_widget_secrets",
 )
 
 #: Collections never tenant-stamped (global security infrastructure).

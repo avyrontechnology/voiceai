@@ -6,6 +6,9 @@ Owner: `squad-platform` (#squad-platform).
 
 - 404 spike on POST: agent resolution failing (definitions store or tenant).
 - 400 spike: non-chat agents addressed (builder misconfiguration).
+- `error` SSE frames: mid-stream failures (LLM runner down, tool-call budget
+  exhausted) never surface as HTTP 5xx once the stream has started — check
+  the chat logger's `error_id` for the stack, not the HTTP status code.
 
 ## Scaling
 

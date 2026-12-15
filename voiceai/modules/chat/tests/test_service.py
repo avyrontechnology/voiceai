@@ -1,36 +1,39 @@
-"""ChatService units over hand-built fakes: no container, no network (spec 0038, slice 3).
+"""ChatService units over hand-built fakes: no container, no network (spec 0038, Phase D).
 
-The definitions and completion seams are hand-built fakes; the repository
-is the real `ChatSessionsRepository` over an in-memory database
-(agents-test precedent), so the natural-key pin and the per-agent scan run
-for real. Every pin below targets the spec contract, not the wiring:
+The definitions, streaming, tools-catalog and tool-executor seams are
+hand-built fakes; the repository is the real `ChatSessionsRepository` over an
+in-memory database (agents-test precedent), so the natural-key pin and the
+per-agent scan run for real. Every pin below targets the spec contract, not
+the wiring:
 
 * unknown/foreign agent ids resolve through the scoped definitions as missing
   (404, one code for both — no validity oracle);
 * agents without the ``chat`` channel reject the turn (400 channel mismatch);
 * a session id only works against its own agent (confused-deputy guard, 404);
 * history stays bounded at 100 messages on write (oldest drop);
-* an empty turn never reaches the LLM (model-level `min_length` rejection).
+* a blank turn never reaches the LLM and never writes a session (400);
+* a tool call the model requests runs through the injected executor, its
+  result rides back to the model as a `tool`-role turn, and the loop repeats
+  until the model answers with plain text.
 
-Landed-contract notes (sibling, accommodated here and reported):
 `post_message(session_id, agent_id, tenant_id, user_id, email, content)`
-takes scalar identity fields, not a principal object; the completion port is
-`(messages, model=None) -> str`; `get_history` answers `[]` for unknown
-agents (never 404 — ids cannot be probed there); whitespace-only turns pass
-`min_length=1` at both layers and are stored (spec-silent, sibling-lenient).
+returns `(session_id, event_stream)` — the session id is known before any
+streaming starts (pre-stream validation), and the stream must be drained to
+persist the turn (the `_drain` helper below does this for every pin).
 """
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
 
 from voiceai.core.db import InMemoryDatabase
 from voiceai.database.constants import Collections
 from voiceai.database.repository import InMemoryRepository
-from voiceai.modules.chat.errors import ChatChannelError, ChatNotFoundError
+from voiceai.modules.chat import constants as C
+from voiceai.modules.chat.errors import ChatChannelError, ChatInvalidError, ChatNotFoundError
 from voiceai.modules.chat.models import ChatMessage, ChatSession
 from voiceai.modules.chat.repository import ChatSessionsRepository
 from voiceai.modules.chat.service import ChatService
@@ -42,13 +45,17 @@ REPLY_TEXT = "Hello from the fake brain."
 TENANT_ID = "acme"
 USER_ID = "u-1"
 USER_EMAIL = "u@example.com"
+TOOL_ID = "http:get_weather"
 #: Spec 0038 pins the per-session history bound at 100 messages (oldest drop).
 HISTORY_CAP = 100
 
 
-def _chat_config() -> dict[str, Any]:
-    """An agent config dict serving the chat channel."""
-    return {"agent_name": "Chat", "channels": ["chat"], "tasks": []}
+def _chat_config(tool_refs: list[str] | None = None) -> dict[str, Any]:
+    """An agent config dict serving the chat channel, optionally with tool refs."""
+    config: dict[str, Any] = {"agent_name": "Chat", "channels": ["chat"], "tasks": []}
+    if tool_refs:
+        config["tool_refs"] = tool_refs
+    return config
 
 
 def _voice_config() -> dict[str, Any]:
@@ -78,30 +85,99 @@ class FakeSessions(ChatSessionsRepository):
         super().__init__(InMemoryRepository(InMemoryDatabase(), Collections.CHAT_SESSIONS, ChatSession))
 
 
-class FakeComplete:
-    """`ChatLlmPort` double answering canned text and recording each turn's call."""
+class FakeStream:
+    """`ChatStreamPort` double: streams one canned turn per call, then exhausts.
 
-    def __init__(self, text: str = REPLY_TEXT) -> None:
-        self.text = text
+    Each entry in `turns` is either a plain string (one token, no tool calls)
+    or `{"tool_calls": [{"id", "name", "arguments"}]}` to request tool calls
+    for that round. Records every call's messages and tools for inspection.
+    """
+
+    def __init__(self, turns: list[Any] | None = None) -> None:
+        self.turns: list[Any] = turns if turns is not None else [REPLY_TEXT]
         self.calls: list[list[dict[str, Any]]] = []
-        self.models: list[str | None] = []
+        self.tools_seen: list[list[dict[str, Any]] | None] = []
+        self._index = 0
 
-    async def __call__(self, messages: list[dict[str, Any]], model: str | None = None) -> str:
-        """Record the turn's messages and model pick, then answer the canned reply."""
+    async def __call__(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        model: str | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Record the call, then stream the next scripted turn."""
         self.calls.append(list(messages))
-        self.models.append(model)
-        return self.text
+        self.tools_seen.append(tools)
+        turn = self.turns[min(self._index, len(self.turns) - 1)]
+        self._index += 1
+        if isinstance(turn, dict):
+            yield {"type": "tool_calls", "calls": turn["tool_calls"]}
+        else:
+            yield {"type": "token", "text": turn}
+
+
+class FakeToolsCatalog:
+    """`ChatToolsCatalogPort` double: one fixed schema per known ref."""
+
+    async def schemas_for_refs(self, tool_refs: list[str]) -> list[dict[str, Any]]:
+        """Answer one trivial function schema per ref."""
+        return [{"type": "function", "function": {"name": ref, "parameters": {}}} for ref in tool_refs]
+
+
+class _Result:
+    """Stand-in `ToolExecutionResult` — only the fields the service reads."""
+
+    def __init__(self, *, success: bool, data: Any = None, result_summary: str = "") -> None:
+        self.success = success
+        self.data = data
+        self.result_summary = result_summary
+
+
+class FakeToolExecutor:
+    """`ChatToolExecutorPort` double: answers a canned result per call, recording each."""
+
+    def __init__(self, result: _Result | None = None) -> None:
+        self.result = result if result is not None else _Result(success=True, data={"temp_f": 72}, result_summary="ok")
+        self.calls: list[dict[str, Any]] = []
+
+    async def execute_tool(
+        self,
+        *,
+        tool_id: str,
+        arguments: dict[str, Any],
+        agent_snapshot: Any,
+        tenant: str,
+    ) -> Any:
+        """Record the call and answer the canned result."""
+        self.calls.append({"tool_id": tool_id, "arguments": arguments, "tenant": tenant, "agent_id": agent_snapshot.agent_id})
+        return self.result
 
 
 def _service(
     definitions: FakeDefinitions,
     sessions: FakeSessions | None = None,
-    complete: FakeComplete | None = None,
-) -> tuple[ChatService, FakeSessions, FakeComplete]:
+    stream: FakeStream | None = None,
+    tools_catalog: FakeToolsCatalog | None = None,
+    tool_executor: FakeToolExecutor | None = None,
+) -> tuple[ChatService, FakeSessions, FakeStream]:
     """Assemble a service around fakes, returning the doubles for inspection."""
     store = sessions if sessions is not None else FakeSessions()
-    llm = complete if complete is not None else FakeComplete()
-    return ChatService(repository=store, definitions=definitions, complete=llm), store, llm
+    llm = stream if stream is not None else FakeStream()
+    service = ChatService(
+        repository=store,
+        definitions=definitions,
+        stream=llm,
+        tools_catalog=tools_catalog,
+        tool_executor=tool_executor,
+    )
+    return service, store, llm
+
+
+async def _drain(events: AsyncIterator[dict[str, Any]]) -> dict[str, Any]:
+    """Consume a reply stream into `{"reply": str, "events": [...]}` for easy assertions."""
+    collected = [event async for event in events]
+    reply = "".join(event["text"] for event in collected if event["type"] == C.SSE_EVENT_TOKEN)
+    return {"reply": reply, "events": collected}
 
 
 async def _turn(
@@ -109,9 +185,9 @@ async def _turn(
     content: str = "hi",
     session_id: str | None = None,
     agent_id: str = AGENT_ID,
-) -> dict[str, str]:
-    """Post one turn as the acme owner (scalar identity fields, landed signature)."""
-    return await service.post_message(
+) -> dict[str, Any]:
+    """Post one turn as the acme owner and drain its reply stream."""
+    session_id, events = await service.post_message(
         session_id=session_id,
         agent_id=agent_id,
         tenant_id=TENANT_ID,
@@ -119,6 +195,9 @@ async def _turn(
         email=USER_EMAIL,
         content=content,
     )
+    result = await _drain(events)
+    result["session_id"] = session_id
+    return result
 
 
 def _messages(count: int) -> list[ChatMessage]:
@@ -139,6 +218,7 @@ async def test_first_post_creates_a_session_and_returns_the_reply() -> None:
 
     assert result["session_id"]
     assert result["reply"] == REPLY_TEXT
+    assert result["events"][-1]["type"] == C.SSE_EVENT_DONE
     saved = await store.get_session(result["session_id"])
     assert saved is not None
     assert saved.agent_id == AGENT_ID
@@ -229,12 +309,101 @@ async def test_history_cap_drops_the_oldest_messages() -> None:
     assert saved.messages[-1].content == REPLY_TEXT
 
 
-async def test_empty_content_is_rejected_at_the_model_boundary() -> None:
-    """An empty turn never reaches the LLM and never writes a session (strict shape)."""
+async def test_blank_content_is_rejected_before_any_store_or_llm_work() -> None:
+    """A whitespace-only turn never reaches the LLM and never writes a session (400)."""
     service, store, llm = _service(FakeDefinitions({AGENT_ID: _chat_config()}))
 
-    with pytest.raises(ValidationError):
-        await _turn(service, content="")
+    with pytest.raises(ChatInvalidError) as exc_info:
+        await _turn(service, content="   ")
 
+    assert exc_info.value.http_status == 400
     assert await store.list_sessions(AGENT_ID) == []
     assert llm.calls == []
+
+
+async def test_history_lists_sessions_for_the_agent() -> None:
+    """`get_history` answers the tenant's sessions for one agent, as stored."""
+    service, store, _llm = _service(FakeDefinitions({AGENT_ID: _chat_config()}))
+    await _turn(service, content="hello")
+
+    history = await service.get_history(AGENT_ID, TENANT_ID)
+
+    assert len(history) == 1
+    assert history[0].agent_id == AGENT_ID
+    assert await store.list_sessions(UNKNOWN_AGENT_ID) == []
+
+
+async def test_tool_call_runs_through_the_executor_and_feeds_the_result_back() -> None:
+    """A model-requested tool call executes, its result rides back as a `tool` turn, loop continues."""
+    llm = FakeStream(turns=[{"tool_calls": [{"id": "call_1", "name": TOOL_ID, "arguments": {"city": "nyc"}}]}, REPLY_TEXT])
+    executor = FakeToolExecutor(result=_Result(success=True, data={"temp_f": 72}, result_summary="fetched"))
+    service, store, _llm = _service(
+        FakeDefinitions({AGENT_ID: _chat_config(tool_refs=[TOOL_ID])}),
+        stream=llm,
+        tools_catalog=FakeToolsCatalog(),
+        tool_executor=executor,
+    )
+
+    result = await _turn(service, content="weather?")
+
+    assert result["reply"] == REPLY_TEXT
+    event_types = [event["type"] for event in result["events"]]
+    assert C.SSE_EVENT_TOOL_CALL in event_types
+    assert C.SSE_EVENT_TOOL_RESULT in event_types
+    assert executor.calls == [{"tool_id": TOOL_ID, "arguments": {"city": "nyc"}, "tenant": TENANT_ID, "agent_id": AGENT_ID}]
+    saved = await store.get_session(result["session_id"])
+    assert saved is not None
+    roles = [message.role for message in saved.messages]
+    assert roles == ["user", "assistant", "tool", "assistant"]
+    assert saved.messages[1].tool_calls is not None
+    assert saved.messages[1].tool_calls[0].tool_id == TOOL_ID
+    assert saved.messages[2].tool_call_id == "call_1"
+    # The second LLM call carries the tool's result back on the wire.
+    second_call_messages = llm.calls[-1]
+    assert second_call_messages[-1]["role"] == "tool"
+    assert second_call_messages[-1]["tool_call_id"] == "call_1"
+
+
+async def test_tool_call_refusal_surfaces_as_a_failed_result_not_a_dropped_turn() -> None:
+    """When the executor refuses a call, the model sees a client-safe failure, not silence."""
+    from voiceai.common.errors import AppError
+
+    class _RefusingExecutor:
+        async def execute_tool(
+            self,
+            *,
+            tool_id: str,
+            arguments: dict[str, Any],
+            agent_snapshot: Any,
+            tenant: str,
+        ) -> Any:
+            raise AppError("unknown tool")
+
+    llm = FakeStream(turns=[{"tool_calls": [{"id": "call_1", "name": TOOL_ID, "arguments": {}}]}, REPLY_TEXT])
+    service, _store, _llm = _service(
+        FakeDefinitions({AGENT_ID: _chat_config(tool_refs=[TOOL_ID])}),
+        stream=llm,
+        tools_catalog=FakeToolsCatalog(),
+        tool_executor=_RefusingExecutor(),
+    )
+
+    result = await _turn(service, content="weather?")
+
+    tool_result_events = [event for event in result["events"] if event["type"] == C.SSE_EVENT_TOOL_RESULT]
+    assert tool_result_events[0]["success"] is False
+    assert result["reply"] == REPLY_TEXT
+
+
+async def test_no_tool_refs_offers_no_tools_even_when_catalog_is_wired() -> None:
+    """An agent with no tool refs never gets tool schemas offered to the model."""
+    llm = FakeStream(turns=[REPLY_TEXT])
+    service, _store, _llm = _service(
+        FakeDefinitions({AGENT_ID: _chat_config()}),
+        stream=llm,
+        tools_catalog=FakeToolsCatalog(),
+        tool_executor=FakeToolExecutor(),
+    )
+
+    await _turn(service, content="hi")
+
+    assert llm.tools_seen == [None]

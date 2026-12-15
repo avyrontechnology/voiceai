@@ -102,6 +102,13 @@ TENANT_ID_FLAGGED: frozenset[str] = frozenset(
         "voiceai/modules/voices/tests/test_service.py",  # spec 0025: isolation pins
         "voiceai/modules/privacy/tests/test_controller.py",  # spec 0071: tenant-stamped principal pins
         "voiceai/modules/lead_lists/tests/test_controller.py",  # Feature 1: isolation pin
+        "voiceai/modules/widget/service.py",  # spec 0038 Phase E: public-auth tuple shape
+        "voiceai/modules/widget/controller.py",  # spec 0038 Phase E: public route tenant binding
+        "voiceai/modules/widget/models.py",  # spec 0038 Phase E: public-auth tuple docstring
+        "voiceai/modules/widget/helpers.py",  # spec 0038 Phase E: row-to-tuple shaping
+        "voiceai/modules/widget/utils.py",  # spec 0038 Phase E: minting docstring
+        "voiceai/modules/widget/tests/test_service.py",  # spec 0038 Phase E: isolation pins
+        "voiceai/modules/widget/tests/test_controller.py",  # spec 0038 Phase E: confused-deputy pins
     }
 )
 

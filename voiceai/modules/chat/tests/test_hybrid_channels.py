@@ -98,14 +98,19 @@ class FakeSessions(ChatSessionsRepository):
 
 
 class FakeComplete:
-    """`ChatLlmPort` double answering canned text."""
+    """`ChatStreamPort` double streaming one canned token."""
 
     def __init__(self, text: str = REPLY_TEXT) -> None:
         self.text = text
 
-    async def __call__(self, messages: list[dict[str, Any]], model: str | None = None) -> str:
-        """Answer the canned reply (messages shape is the service's business)."""
-        return self.text
+    async def __call__(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        model: str | None = None,
+    ) -> Any:
+        """Stream the canned reply as one token (messages shape is the service's business)."""
+        yield {"type": "token", "text": self.text}
 
 
 class _Auth:
@@ -132,7 +137,7 @@ def _client(records: dict[str, dict[str, Any]]) -> tuple[AsyncClient, FakeSessio
         The ASGI-bound client plus the sessions double for inspection.
     """
     store = FakeSessions()
-    service = ChatService(repository=store, definitions=FakeDefinitions(records), complete=FakeComplete())
+    service = ChatService(repository=store, definitions=FakeDefinitions(records), stream=FakeComplete())
     env = Environment()
     container = build_container(env)
     container.chat_service.override(providers.Object(service))

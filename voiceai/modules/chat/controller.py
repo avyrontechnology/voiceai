@@ -1,14 +1,15 @@
 """HTTP+SSE surface for the chat module: wiring only, no logic (AGENTS.md rule 1f).
 
-`POST /chat/{agent_id}` appends one turn and streams the reply as
-`text/event-stream` (`data: <slice>` frames plus terminal `data: [DONE]`);
-`GET /chat/sessions?agent_id=` lists the tenant's bounded histories.
-Authentication resolves through the container `AuthService` with no extra
-scope beyond authenticated in v1 (spec 0038) — tenant binding comes from the
-principal's org, never from client-supplied identity fields.
+`POST /chat/{agent_id}` appends one turn and streams the reply as real
+`text/event-stream` frames, each typed by an `event:` line (`token`,
+`tool_call`, `tool_result`, `error`, `done` — spec 0038 Phase D). A frame's
+`data:` line is one JSON object; `GET /chat/sessions?agent_id=` lists the
+tenant's bounded histories. Authentication resolves through the container
+`AuthService` with no extra scope beyond authenticated in v1 (spec 0038) —
+tenant binding comes from the principal's org, never from client-supplied
+identity fields.
 """
 
-from collections.abc import AsyncIterator
 from typing import Annotated
 
 from dependency_injector.wiring import Provide, inject
@@ -21,7 +22,7 @@ from voiceai.common.responses import error_response, success_response
 from voiceai.core.container import VoiceAIContainer
 from voiceai.modules.auth import SESSION_COOKIE, AuthService, Principal, ensure_permitted, request_principal
 from voiceai.modules.chat import constants as C
-from voiceai.modules.chat.helpers import wire_chat_history
+from voiceai.modules.chat.helpers import sse_reply_frames, wire_chat_history
 from voiceai.modules.chat.schemas import PostChatBody
 from voiceai.modules.chat.service import ChatService
 
@@ -55,20 +56,6 @@ async def _require_caller(request: Request, auth: AuthService) -> Principal:
     return principal
 
 
-async def _reply_frames(reply: str) -> AsyncIterator[str]:
-    """Yield one `data:` frame per reply slice plus the terminal `[DONE]`.
-
-    Args:
-        reply: The assistant text (slices concatenate back to it exactly).
-
-    Yields:
-        SSE frames, each terminated by a blank line.
-    """
-    for index in range(0, len(reply), C.SSE_CHUNK_SIZE):
-        yield f"{C.SSE_DATA_PREFIX} {reply[index : index + C.SSE_CHUNK_SIZE]}\n\n"
-    yield f"{C.SSE_DATA_PREFIX} {C.SSE_DONE_MARKER}\n\n"
-
-
 @router.post(C.CHAT_POST_PATH)
 @inject
 async def post_chat_message(
@@ -85,7 +72,7 @@ async def post_chat_message(
     """
     principal = await _require_caller(request, auth)
     try:
-        result = await service.post_message(
+        session_id, events = await service.post_message(
             session_id=payload.session_id,
             agent_id=agent_id,
             tenant_id=principal.tenant_id,
@@ -96,9 +83,9 @@ async def post_chat_message(
     except AppError as exc:
         return error_response(exc)
     return StreamingResponse(
-        _reply_frames(result["reply"]),
+        sse_reply_frames(events),
         media_type=C.SSE_MEDIA_TYPE,
-        headers={C.SESSION_ID_HEADER: result["session_id"]},
+        headers={C.SESSION_ID_HEADER: session_id},
     )
 
 @router.get(C.CHAT_SESSIONS_PATH)

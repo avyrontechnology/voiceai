@@ -108,6 +108,11 @@ class Environment(BaseModel):
     #: fetches partner DIDs through (spec 0009). Empty means outbound Talko
     #: features resolve per-request/per-record values only, never a default.
     talko_service_base_url: str = ""
+    #: Frontend origin the widget embed snippet points its `<iframe>` at
+    #: (spec 0038 Phase E) — the frontend and this API are different origins
+    #: in every real deployment. Empty falls back to this API's own origin,
+    #: which is wrong for a snippet an operator will paste verbatim.
+    widget_embed_base_url: str = ""
     db_backend: Literal["memory", "mongo"] = DB_BACKEND_MEMORY
     db_url: str = ""
     #: Preferred MongoDB connection string (Atlas `mongodb+srv://...`). Wins over `db_url`
