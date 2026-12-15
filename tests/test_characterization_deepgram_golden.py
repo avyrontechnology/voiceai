@@ -252,7 +252,7 @@ async def test_http_transcription_parses_the_recorded_response():
     assert posted["url"] == t.api_url
     assert posted["data"] == b"recorded-webm-bytes"
     assert posted["headers"]["Authorization"] == "Token test-key"
-    assert posted["headers"]["Content-Type"] == "audio/webm"
+    assert posted["headers"]["Content-Type"] == "application/octet-stream"
 
 
 async def test_http_api_url_carries_model_language_and_filler_words():
@@ -263,3 +263,5 @@ async def test_http_api_url_carries_model_language_and_filler_words():
     assert "model=nova-2" in t.api_url
     assert "language=en" in t.api_url
     assert "filler_words=true" in t.api_url  # english-only enrichment
+    assert "encoding=linear16" in t.api_url
+    assert "sample_rate=16000" in t.api_url

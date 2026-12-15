@@ -156,7 +156,10 @@ async def get_http_transcription(self: DeepgramTranscriber, audio_data: bytes) -
 
     headers = {
         "Authorization": f"Token {self.api_key}",
-        "Content-Type": "audio/webm",  # Currently we are assuming this is via browser
+        # self.encoding is always a raw/headerless PCM codec here (linear16 or mulaw, never a
+        # container format) — the request's encoding/sample_rate query params (set on self.api_url)
+        # are what tell Deepgram how to parse it, so a generic content type is the honest one.
+        "Content-Type": "application/octet-stream",
     }
 
     self.current_request_id = self.generate_request_id()
@@ -169,6 +172,7 @@ async def get_http_transcription(self: DeepgramTranscriber, audio_data: bytes) -
                 # A non-200 or otherwise malformed response has no "results" key (e.g. a
                 # too-short/invalid audio blob) — skip this turn instead of killing the call.
                 logger.error(f"Deepgram HTTP transcription returned no results (status={response.status}): {response_data}")
+                cast("dict[str, Any]", self.meta_info)["transcriber_duration"] = 0
                 return create_ws_data_packet("", self.meta_info)
             transcript = response_data["results"]["channels"][0]["alternatives"][0]["transcript"]
             cast("dict[str, Any]", self.meta_info)["transcriber_duration"] = response_data.get("metadata", {}).get("duration", 0)

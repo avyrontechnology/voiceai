@@ -90,7 +90,10 @@ class DeepgramTranscriber(BaseTranscriber):
         self.interruption_signalled = False
         self.run_id: str | None = kwargs.get("run_id")
         if not self.stream:
-            self.api_url = f"https://{self.deepgram_host}/v1/listen?model={self.model}&language={self.language}"
+            self.api_url = (
+                f"https://{self.deepgram_host}/v1/listen?model={self.model}&language={self.language}"
+                f"&encoding={self.encoding}&sample_rate={self.sampling_rate}"
+            )
             if self.is_english:
                 self.api_url += "&filler_words=true"
             if self.run_id:
