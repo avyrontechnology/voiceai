@@ -20,6 +20,7 @@ from voiceai.modules import (
     knowledge,
     lead_lists,
     numbers,
+    orchestration,
     privacy,
     tools,
     voice,
@@ -31,7 +32,7 @@ from voiceai.modules import (
 
 
 def test_registry_lists_exactly_the_registered_modules() -> None:
-    """Core mounts what this tuple says: health, agents, voice (spec 0004 B0), auth (spec 0005 C5), wallet, catalog (spec 0022), voices (spec 0025), tools (spec 0029), chat (spec 0038), privacy (spec 0071), numbers (spec 0074), knowledge (spec 0075), webhooks (spec 0076), integrations (spec 0077), automation (spec 0078), executions (spec 0080), lead_lists (Feature 1, Obotaai/Makunai parity), widget (Feature 4, Obotaai/Makunai parity, spec 0038 Phase E)."""
+    """Core mounts what this tuple says: health, agents, voice (spec 0004 B0), auth (spec 0005 C5), wallet, catalog (spec 0022), voices (spec 0025), tools (spec 0029), chat (spec 0038), privacy (spec 0071), numbers (spec 0074), knowledge (spec 0075), webhooks (spec 0076), integrations (spec 0077), automation (spec 0078), executions (spec 0080), lead_lists (Feature 1, Obotaai/Makunai parity), widget (Feature 4, Obotaai/Makunai parity, spec 0038 Phase E), orchestration (Feature 5, Obotaai/Makunai parity)."""
     assert ALL_MODULES == (
         health.MODULE,
         agents.MODULE,
@@ -51,6 +52,7 @@ def test_registry_lists_exactly_the_registered_modules() -> None:
         executions.MODULE,
         lead_lists.MODULE,
         widget.MODULE,
+        orchestration.MODULE,
     )
     assert all(isinstance(module, ModuleDef) for module in ALL_MODULES)
 

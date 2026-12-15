@@ -49,7 +49,7 @@ from voiceai.modules.tools.static_methods import (
     validate_arguments,
 )
 
-__all__ = ["AgentSnapshot", "HttpClientFactory", "ToolExecutionResult", "ToolExecutor"]
+__all__ = ["AgentSnapshot", "HttpClientFactory", "SubAgentRunnerPort", "ToolExecutionResult", "ToolExecutor"]
 
 logger: logging.Logger = get_logger(C.MODULE_NAME)
 
@@ -73,6 +73,34 @@ class AgentSnapshot(Protocol):
     @property
     def tool_refs(self) -> Sequence[str]:
         """The attached canonical tool ids the agent may execute."""
+        ...
+
+
+class SubAgentRunnerPort(Protocol):
+    """What the executor calls to dispatch a `delegate_to_agent` call (Feature 5).
+
+    A Protocol (not an orchestration import) so tools never depends on a
+    sibling module's internals — `orchestration.sub_agent_runner.SubAgentRunner`
+    satisfies this structurally; the container builds both and wires this
+    one in late via `set_sub_agent_runner` to avoid a constructor cycle
+    (`SubAgentRunner` itself depends on this same `ToolExecutor` to run a
+    sub-agent's own tool calls).
+    """
+
+    async def run(
+        self,
+        *,
+        parent_agent_id: str,
+        target_agent_id: str,
+        task_instruction: str,
+        session_id: str,
+    ) -> Any:
+        """Run one delegated task to completion (or timeout/budget exhaustion).
+
+        Returns:
+            An object exposing `.findings: str` and `.status: str` (`"success"`
+            / `"failed"` / `"incomplete"`).
+        """
         ...
 
 
@@ -148,6 +176,10 @@ class ToolExecutor:
             with the row timeout; tests inject `MockTransport` clients).
         url_guard: SSRF verdict seam (defaults to `is_safe_outbound_url`;
             always runs off the event loop via `to_thread`).
+        sub_agent_runner: Dispatches `delegate_to_agent` calls (Feature 5),
+            or `None` — unwired refuses every delegate call rather than
+            silently no-oping. Normally set after construction via
+            `set_sub_agent_runner` (see that method's docstring for why).
     """
 
     def __init__(
@@ -158,12 +190,26 @@ class ToolExecutor:
         *,
         http_client_factory: HttpClientFactory | None = None,
         url_guard: Callable[[str], bool] = is_safe_outbound_url,
+        sub_agent_runner: SubAgentRunnerPort | None = None,
     ) -> None:
         self._tools = tools
         self._logs = logs
         self._auth = auth
         self._http_client_factory = http_client_factory
         self._url_guard = url_guard
+        self._sub_agent_runner = sub_agent_runner
+
+    def set_sub_agent_runner(self, sub_agent_runner: SubAgentRunnerPort) -> None:
+        """Bind the sub-agent runner after construction (Feature 5).
+
+        `SubAgentRunner` itself needs this already-built executor to run a
+        delegated sub-agent's own tool calls, so the container builds this
+        object first, then `SubAgentRunner`, then calls this setter — a
+        runtime object reference, not a circular Python import (both classes
+        type their collaborator as a local Protocol; neither module imports
+        the other at all).
+        """
+        self._sub_agent_runner = sub_agent_runner
 
     async def execute_tool(
         self,
@@ -172,6 +218,7 @@ class ToolExecutor:
         arguments: Mapping[str, Any],  # why: call arguments are free-form JSON
         agent_snapshot: AgentSnapshot,
         tenant: str,
+        session_id: str | None = None,
     ) -> ToolExecutionResult:
         """Execute one tool call for an agent, guarded and audit-logged.
 
@@ -180,6 +227,9 @@ class ToolExecutor:
             arguments: Call arguments (validated, then redacted for the log).
             agent_snapshot: Owning agent (allowlist principal + attached refs).
             tenant: Acting tenant (stamped on the audit row).
+            session_id: The calling turn's session — read only for
+                `delegate_to_agent` calls (Feature 5), to correlate the
+                sub-agent's invocation audit row; every other tool ignores it.
 
         Returns:
             The outcome (upstream failures arrive as `success=False`, never
@@ -187,7 +237,8 @@ class ToolExecutor:
 
         Raises:
             ToolDeniedError: When the id is outside the agent's refs (403).
-            ToolExecutionError: On schema/SSRF/credential refusals (400).
+            ToolExecutionError: On schema/SSRF/credential refusals (400), or
+                an invalid/unwired `delegate_to_agent` call.
             ToolNotFoundError: When no visible row exists (404).
         """
         started = time.perf_counter()
@@ -195,7 +246,7 @@ class ToolExecutor:
         agent_id = agent_snapshot.agent_id
         redacted = redact_secrets(arguments)
         try:
-            result = await self._execute_checked(canonical, arguments, agent_snapshot, started)
+            result = await self._execute_checked(canonical, arguments, agent_snapshot, session_id, started)
         except AppError as exc:
             refused = ToolExecutionResult(
                 tool_id=canonical,
@@ -216,14 +267,16 @@ class ToolExecutor:
         canonical: str,
         arguments: Mapping[str, Any],  # why: call arguments are free-form JSON
         agent_snapshot: AgentSnapshot,
+        session_id: str | None,
         started: float,
     ) -> ToolExecutionResult:
-        """Run the guard chain and route to the internal or HTTP path.
+        """Run the guard chain and route to the internal, HTTP, or delegate path.
 
         Args:
             canonical: Stripped tool id.
             arguments: Raw call arguments.
             agent_snapshot: Owning agent.
+            session_id: The calling turn's session (delegate calls only).
             started: The `perf_counter` value taken by `execute_tool`.
 
         Returns:
@@ -232,9 +285,11 @@ class ToolExecutor:
         Raises:
             ToolDeniedError: On allowlist misses.
             ToolNotFoundError: On unknown ids.
-            ToolExecutionError: On schema or pre-flight refusals.
+            ToolExecutionError: On schema, pre-flight, or delegate refusals.
         """
         ensure_allowlisted(canonical, agent_snapshot.agent_id, agent_snapshot.tool_refs)
+        if canonical == C.DELEGATE_TOOL_ID:
+            return await self._execute_delegate(agent_snapshot.agent_id, arguments, session_id, started)
         tool = ensure_tool_executable(await self._tools.get_tool(canonical), canonical)
         ensure_arguments_valid(validate_arguments(tool.parameters, arguments), canonical)
         fingerprint = fingerprint_tool_call(canonical, arguments)
@@ -277,6 +332,63 @@ class ToolExecutor:
                 C.EXECUTOR_DATA_FINGERPRINT: fingerprint,
             },
             call_fingerprint=fingerprint,
+            execution_ms=elapsed,
+            error_id=None,
+        )
+
+    async def _execute_delegate(
+        self,
+        agent_id: str,
+        arguments: Mapping[str, Any],  # why: call arguments are free-form JSON
+        session_id: str | None,
+        started: float,
+    ) -> ToolExecutionResult:
+        """Dispatch one `delegate_to_agent` call to the bound `SubAgentRunner` (Feature 5).
+
+        No real `ToolDefinition` row backs this id — its argument shape is
+        fixed (`target_agent_id`, `task_instruction`), validated here rather
+        than through `validate_arguments`/the row's JSON-Schema contract.
+        Whether `target_agent_id` is actually one of `agent_id`'s own active
+        routes is the runner's own business-rule check, not re-validated
+        here — a failed/refused run answers `success=False`, same as any
+        other upstream failure (never raised).
+
+        Args:
+            agent_id: The delegating (parent) agent.
+            arguments: Raw call arguments.
+            session_id: The calling turn's session, for invocation-log
+                correlation.
+            started: The `perf_counter` value taken by `execute_tool`.
+
+        Returns:
+            The outcome.
+
+        Raises:
+            ToolExecutionError: Malformed arguments, or no runner/session
+                wired for this call.
+        """
+        target = arguments.get(C.DELEGATE_ARG_TARGET)
+        task = arguments.get(C.DELEGATE_ARG_TASK)
+        if not isinstance(target, str) or not target or not isinstance(task, str) or not task:
+            raise ToolExecutionError(C.DELEGATE_INVALID_ARGS_MESSAGE)
+        if self._sub_agent_runner is None or session_id is None:
+            raise ToolExecutionError(C.DELEGATE_UNWIRED_MESSAGE)
+        outcome = await self._sub_agent_runner.run(
+            parent_agent_id=agent_id, target_agent_id=target, task_instruction=task, session_id=session_id
+        )
+        elapsed = _elapsed_ms(started)
+        success = outcome.status == C.DELEGATE_STATUS_SUCCESS
+        summary = (
+            C.EXECUTOR_DELEGATE_SUMMARY_TEMPLATE.format(target=target, ms=elapsed)
+            if success
+            else C.EXECUTOR_DELEGATE_FAILED_SUMMARY_TEMPLATE.format(target=target)
+        )
+        return ToolExecutionResult(
+            tool_id=C.DELEGATE_TOOL_ID,
+            agent_id=agent_id,
+            success=success,
+            result_summary=summary,
+            data={C.EXECUTOR_DATA_FINDINGS: outcome.findings} if success else {},
             execution_ms=elapsed,
             error_id=None,
         )

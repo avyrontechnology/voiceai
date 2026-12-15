@@ -83,6 +83,7 @@ class ToolExecutorPort(Protocol):
         arguments: Mapping[str, Any],  # why: call arguments are free-form JSON
         agent_snapshot: AgentSnapshotPort,
         tenant: str,
+        session_id: str | None = None,
     ) -> ToolExecutionResultPort:
         """Execute one tool call for an agent, guarded and audit-logged.
 
@@ -91,6 +92,9 @@ class ToolExecutorPort(Protocol):
             arguments: Call arguments.
             agent_snapshot: Owning agent (allowlist principal + attached refs).
             tenant: Acting tenant (stamped on the audit row).
+            session_id: Correlation id for `delegate_to_agent` calls (Feature
+                5) — voice does not wire orchestration yet, so this is
+                always `None` on this path; every other tool ignores it.
 
         Returns:
             The outcome (upstream failures arrive as `success=False`).

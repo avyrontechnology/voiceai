@@ -115,6 +115,11 @@ DEFAULT_STAMPED_COLLECTIONS: Final[tuple[str, ...]] = (
     # tenant at write time (tenant-scoped admin view), no legacy rows —
     # default rule never matches, harmless (same precedent).
     "agent_widget_secrets",
+    # orchestration module (Feature 5): rows are stamped from the request
+    # tenant at write time (tenant-scoped views), no legacy rows — default
+    # rule never matches, harmless (same precedent).
+    "agent_routes",
+    "agent_invocation_logs",
 )
 
 #: Collections never tenant-stamped (global security infrastructure).

@@ -147,6 +147,7 @@ class FakeToolExecutor:
         arguments: dict[str, Any],
         agent_snapshot: Any,
         tenant: str,
+        session_id: str | None = None,
     ) -> Any:
         """Record the call and answer the canned result."""
         self.calls.append({"tool_id": tool_id, "arguments": arguments, "tenant": tenant, "agent_id": agent_snapshot.agent_id})
@@ -159,6 +160,8 @@ def _service(
     stream: FakeStream | None = None,
     tools_catalog: FakeToolsCatalog | None = None,
     tool_executor: FakeToolExecutor | None = None,
+    orchestration: Any | None = None,
+    orchestration_enabled: bool = False,
 ) -> tuple[ChatService, FakeSessions, FakeStream]:
     """Assemble a service around fakes, returning the doubles for inspection."""
     store = sessions if sessions is not None else FakeSessions()
@@ -169,6 +172,8 @@ def _service(
         stream=llm,
         tools_catalog=tools_catalog,
         tool_executor=tool_executor,
+        orchestration=orchestration,
+        orchestration_enabled=orchestration_enabled,
     )
     return service, store, llm
 
@@ -376,6 +381,7 @@ async def test_tool_call_refusal_surfaces_as_a_failed_result_not_a_dropped_turn(
             arguments: dict[str, Any],
             agent_snapshot: Any,
             tenant: str,
+            session_id: str | None = None,
         ) -> Any:
             raise AppError("unknown tool")
 
@@ -406,4 +412,77 @@ async def test_no_tool_refs_offers_no_tools_even_when_catalog_is_wired() -> None
 
     await _turn(service, content="hi")
 
+    assert llm.tools_seen == [None]
+
+
+class _FakeRoute:
+    """`AgentRoute`-shaped double: only the two fields the schema/prompt builders read."""
+
+    def __init__(self, child_agent_id: str = "agent-child") -> None:
+        self.child_agent_id = child_agent_id
+        self.routing_description_override: str | None = None
+
+
+class _FakeOrchestration:
+    """`ChatOrchestrationPort` double answering a canned route list."""
+
+    def __init__(self, routes: list[Any] | None = None) -> None:
+        self.routes = routes if routes is not None else []
+        self.calls: list[str] = []
+
+    async def active_routes_for(self, parent_agent_id: str) -> list[Any]:
+        self.calls.append(parent_agent_id)
+        return self.routes
+
+
+async def test_delegate_tool_is_offered_when_routes_are_active_and_the_flag_is_on() -> None:
+    from voiceai.modules.orchestration import DELEGATE_TOOL_ID
+
+    llm = FakeStream(turns=[REPLY_TEXT])
+    orchestration = _FakeOrchestration([_FakeRoute()])
+    service, _store, _llm = _service(
+        FakeDefinitions({AGENT_ID: _chat_config()}),
+        stream=llm,
+        orchestration=orchestration,
+        orchestration_enabled=True,
+    )
+
+    await _turn(service, content="hi")
+
+    assert orchestration.calls == [AGENT_ID]
+    tools = llm.tools_seen[0]
+    assert tools is not None
+    assert any(tool["function"]["name"] == "delegate_to_agent" for tool in tools)
+    assert DELEGATE_TOOL_ID  # sanity: the id orchestration appends to the allowlist is importable
+
+
+async def test_delegate_tool_is_withheld_when_the_global_flag_is_off() -> None:
+    llm = FakeStream(turns=[REPLY_TEXT])
+    orchestration = _FakeOrchestration([_FakeRoute()])
+    service, _store, _llm = _service(
+        FakeDefinitions({AGENT_ID: _chat_config()}),
+        stream=llm,
+        orchestration=orchestration,
+        orchestration_enabled=False,
+    )
+
+    await _turn(service, content="hi")
+
+    assert orchestration.calls == []
+    assert llm.tools_seen == [None]
+
+
+async def test_delegate_tool_is_withheld_when_the_agent_has_no_active_routes() -> None:
+    llm = FakeStream(turns=[REPLY_TEXT])
+    orchestration = _FakeOrchestration([])
+    service, _store, _llm = _service(
+        FakeDefinitions({AGENT_ID: _chat_config()}),
+        stream=llm,
+        orchestration=orchestration,
+        orchestration_enabled=True,
+    )
+
+    await _turn(service, content="hi")
+
+    assert orchestration.calls == [AGENT_ID]
     assert llm.tools_seen == [None]

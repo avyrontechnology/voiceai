@@ -161,6 +161,13 @@ class Environment(BaseModel):
     #: (default) keeps the executor dark; operators flip it on after review.
     #: ``TOOLS_EXECUTE_ENABLED`` in the environment.
     tools_execute_enabled: bool = False
+    #: Flag-gate for multi-agent orchestration (Feature 5, highest-risk of
+    #: the Makunai ports): `False` (default) keeps `delegate_to_agent` tool
+    #: generation dark everywhere, even for an agent with active
+    #: `AgentRoute` rows — routes being per-agent opt-in and this being the
+    #: global kill switch are two independent gates, both must be open.
+    #: ``ORCHESTRATION_ENABLED`` in the environment.
+    orchestration_enabled: bool = False
     #: Per-call timeout budget for tool HTTP calls, in seconds (spec 0056):
     #: mandatory on every outbound call, bounded to 1–120 (fail closed).
     #: ``TOOLS_HTTP_TIMEOUT_S`` in the environment.

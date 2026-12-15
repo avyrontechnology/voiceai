@@ -5,6 +5,12 @@ layer-contract test enforces that mechanically (AGENTS.md §3.1). `SSE_MEDIA_TYP
 `SESSION_ID_HEADER`, `sse_reply_frames`, and `PostChatBody` exist here specifically
 so `widget/controller.py` (spec 0038 Phase E) can render the exact same SSE
 contract for the public widget chat route without duplicating it.
+
+`build_system_text`/`extract_chat_model`/`extract_tool_refs` are re-exported for
+`orchestration/sub_agent_runner.py` (Feature 5): a delegated sub-agent run builds
+its one-off LLM turn from the target agent's raw config the identical way a chat
+turn does — reusing these rather than forking a second copy of the same
+agent-config-reading logic.
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ from voiceai.modules.chat.controller import router
 from voiceai.modules.chat.helpers import sse_reply_frames
 from voiceai.modules.chat.schemas import PostChatBody
 from voiceai.modules.chat.service import ChatService
+from voiceai.modules.chat.static_methods import build_system_text, extract_chat_model, extract_tool_refs
 
 MODULE: ModuleDef = ModuleDef(
     name=MODULE_NAME,
@@ -22,7 +29,7 @@ MODULE: ModuleDef = ModuleDef(
     owner_squad="squad-platform",
     slack_channel="#squad-platform",
     runbook_path="voiceai/modules/chat/RUNBOOK.md",
-    max_lines=2560,  # spec 0038 Phase D: tool-calling loop + real SSE streaming landed; ratchets down after.
+    max_lines=2630,  # Feature 5: ChatOrchestrationPort + delegate-tool wiring + tests landed; ratchets down after.
 )
 
 __all__ = [
@@ -31,5 +38,8 @@ __all__ = [
     "PostChatBody",
     "SESSION_ID_HEADER",
     "SSE_MEDIA_TYPE",
+    "build_system_text",
+    "extract_chat_model",
+    "extract_tool_refs",
     "sse_reply_frames",
 ]

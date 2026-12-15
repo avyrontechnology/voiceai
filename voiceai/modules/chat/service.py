@@ -37,8 +37,9 @@ from voiceai.modules.chat.static_methods import (
     to_llm_messages,
 )
 from voiceai.modules.chat.utils import build_history_window, new_chat_message
+from voiceai.modules.orchestration import DELEGATE_TOOL_ID, build_delegate_tool_schema, build_delegation_prompt_addendum
 
-__all__ = ["ChatService", "ChatStreamPort", "ChatToolExecutorPort", "ChatToolsCatalogPort"]
+__all__ = ["ChatService", "ChatOrchestrationPort", "ChatStreamPort", "ChatToolExecutorPort", "ChatToolsCatalogPort"]
 
 logger: logging.Logger = get_logger(C.MODULE_NAME)
 
@@ -102,12 +103,32 @@ class ChatToolExecutorPort(Protocol):
         arguments: dict[str, Any],  # why: call arguments are free-form JSON
         agent_snapshot: Any,
         tenant: str,
+        session_id: str | None = None,
     ) -> Any:
         """Execute one guarded tool call.
+
+        Args:
+            session_id: This turn's session, read only for `delegate_to_agent`
+                calls (Feature 5) — every other tool ignores it.
 
         Raises:
             AppError: A refusal (unknown/deny/schema/SSRF) — client-safe message.
         """
+        ...
+
+
+class ChatOrchestrationPort(Protocol):
+    """Resolves a parent agent's active delegation routes (Feature 5).
+
+    The container wires `OrchestrationService.active_routes_for` here;
+    chat never imports the orchestration module's internals beyond its
+    sanctioned `__all__` surface (`DELEGATE_TOOL_ID` and the two pure
+    schema/prompt builders), and this Protocol only exists so a turn can
+    ask "does this agent have any routes" without a concrete dependency.
+    """
+
+    async def active_routes_for(self, parent_agent_id: str) -> list[Any]:
+        """Return the agent's active routes, or an empty list when none/unwired."""
         ...
 
 
@@ -134,6 +155,13 @@ class ChatService:
         tool_executor: Runs a requested tool call, or `None` — a `None`
             executor answers every call attempt as a failure (never silently
             dropped, so the model sees why nothing happened).
+        orchestration: Resolves active delegation routes, or `None` — a
+            `None` port means no turn ever sees a `delegate_to_agent` tool,
+            regardless of `orchestration_enabled`.
+        orchestration_enabled: The global kill switch
+            (`Environment.orchestration_enabled`, Feature 5). `False`
+            (default) keeps delegation dark even for an agent with active
+            routes — both gates must be open (see `orchestration/README.md`).
     """
 
     def __init__(
@@ -143,12 +171,16 @@ class ChatService:
         stream: ChatStreamPort | None = None,
         tools_catalog: ChatToolsCatalogPort | None = None,
         tool_executor: ChatToolExecutorPort | None = None,
+        orchestration: ChatOrchestrationPort | None = None,
+        orchestration_enabled: bool = False,
     ) -> None:
         self._repository = repository
         self._definitions = definitions
         self._stream = stream
         self._tools_catalog = tools_catalog
         self._tool_executor = tool_executor
+        self._orchestration = orchestration
+        self._orchestration_enabled = orchestration_enabled
 
     async def post_message(
         self,
@@ -207,7 +239,16 @@ class ChatService:
         tool_refs = extract_tool_refs(config)
         model = extract_chat_model(config)
         system_text = build_system_text(config)
-        return session.session_id, self._stream_reply(session, system_text, tenant_id, user_id, tool_refs, model)
+        snapshot_tool_refs, delegate_schema = tool_refs, None
+        if self._orchestration is not None and self._orchestration_enabled:
+            routes = await self._orchestration.active_routes_for(agent_id)
+            if routes:
+                delegate_schema = build_delegate_tool_schema(routes)
+                system_text += build_delegation_prompt_addendum(routes)
+                snapshot_tool_refs = [*tool_refs, DELEGATE_TOOL_ID]
+        return session.session_id, self._stream_reply(
+            session, system_text, tenant_id, user_id, tool_refs, model, snapshot_tool_refs, delegate_schema
+        )
 
     async def get_history(self, agent_id: str, tenant_id: str) -> list[ChatSession]:
         """List this tenant's sessions for one agent, oldest first, bounded.
@@ -235,6 +276,8 @@ class ChatService:
         user_id: str | None,
         tool_refs: list[str],
         model: str | None,
+        snapshot_tool_refs: list[str] | None = None,
+        delegate_schema: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Run the tool-calling loop, yielding typed SSE-ready events, then persist.
 
@@ -244,16 +287,26 @@ class ChatService:
             tenant_id: Acting tenant (stamped on every tool-execution audit row).
             user_id: Acting user, for the final save's audit fields.
             tool_refs: The agent's attached tool ids (possibly empty) — used
-                to resolve the real tool schemas.
+                to resolve the real tool schemas (never includes the
+                synthetic delegate ref, so it never triggers an
+                "unresolvable ref" warning in `_tool_schemas`).
             model: Provider model id, or `None` for the runner default.
+            snapshot_tool_refs: `tool_refs` plus `DELEGATE_TOOL_ID` when this
+                turn has active routes, or `None` to reuse `tool_refs`
+                unchanged (Feature 5) — the allowlist `ToolExecutor` checks
+                a delegate call against.
+            delegate_schema: The `delegate_to_agent` function schema for
+                this turn, or `None` when no routes are active.
 
         Yields:
             `token` events as text streams in; `tool_call`/`tool_result` events
             around each guarded execution; one terminal `done`, or `error` in
             its place when the runner fails or the loop budget runs out.
         """
-        agent_snapshot = _AgentSnapshot(agent_id=session.agent_id, tool_refs=tool_refs)
+        agent_snapshot = _AgentSnapshot(agent_id=session.agent_id, tool_refs=snapshot_tool_refs or tool_refs)
         tools = await self._tool_schemas(tool_refs)
+        if delegate_schema is not None:
+            tools = [*tools, delegate_schema]
         exhausted = False
         try:
             for _ in range(C.MAX_TOOL_LOOP_ITERATIONS):
@@ -281,7 +334,9 @@ class ChatService:
                 )
                 for call in raw_tool_calls:
                     yield {"type": C.SSE_EVENT_TOOL_CALL, "tool_id": call["name"], "call_id": call["id"]}
-                    content, success, summary = await self._run_tool(call, agent_snapshot, tenant_id)
+                    content, success, summary = await self._run_tool(
+                        call, agent_snapshot, tenant_id, session.session_id
+                    )
                     session.messages.append(new_chat_message(C.ROLE_TOOL, content, tool_call_id=call["id"]))
                     yield {
                         "type": C.SSE_EVENT_TOOL_RESULT,
@@ -328,9 +383,14 @@ class ChatService:
         return await self._tools_catalog.schemas_for_refs(tool_refs)
 
     async def _run_tool(
-        self, call: dict[str, Any], agent_snapshot: _AgentSnapshot, tenant_id: str
+        self, call: dict[str, Any], agent_snapshot: _AgentSnapshot, tenant_id: str, session_id: str
     ) -> tuple[str, bool, str]:
         """Execute one requested call, guarded, and shape its result for the model.
+
+        Args:
+            session_id: This turn's session — `ToolExecutor` only reads it
+                for `delegate_to_agent` calls (correlating the invocation
+                audit row to the parent turn); every other tool ignores it.
 
         Returns:
             `(content_for_the_model, success, summary_for_the_client)`. A
@@ -347,6 +407,7 @@ class ChatService:
                 arguments=call["arguments"],
                 agent_snapshot=agent_snapshot,
                 tenant=tenant_id,
+                session_id=session_id,
             )
         except AppError as exc:
             return f"Tool call refused: {exc.message}", False, exc.message

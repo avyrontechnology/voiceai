@@ -10,6 +10,7 @@ refresh), 401-then-401 (single retry only), timeout, unreachable, internal
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -570,3 +571,117 @@ async def test_executor_satisfies_voice_port_statically() -> None:
     snapshot: AgentSnapshotPort = _Snapshot(tool_refs=[TOOL_ID])
     assert port is executor
     assert snapshot.agent_id == AGENT_ID
+
+
+class _FakeSubAgentRunner:
+    """`SubAgentRunnerPort` fake answering one canned outcome, recording each call."""
+
+    def __init__(self, status: str = "success", findings: str = "the sub-agent's answer") -> None:
+        self.status = status
+        self.findings = findings
+        self.calls: list[dict[str, Any]] = []
+
+    async def run(self, *, parent_agent_id: str, target_agent_id: str, task_instruction: str, session_id: str) -> Any:
+        self.calls.append(
+            {
+                "parent_agent_id": parent_agent_id,
+                "target_agent_id": target_agent_id,
+                "task_instruction": task_instruction,
+                "session_id": session_id,
+            }
+        )
+        return SimpleNamespace(status=self.status, findings=self.findings)
+
+
+async def test_delegate_call_dispatches_to_the_sub_agent_runner() -> None:
+    """No row backs the delegate id — allowlist-only, then straight to the runner."""
+    executor, *_ = await _harness([])
+    runner = _FakeSubAgentRunner()
+    executor.set_sub_agent_runner(runner)
+
+    result = await executor.execute_tool(
+        tool_id=C.DELEGATE_TOOL_ID,
+        arguments={C.DELEGATE_ARG_TARGET: "agent-2", C.DELEGATE_ARG_TASK: "look it up"},
+        agent_snapshot=_snapshot(C.DELEGATE_TOOL_ID),
+        tenant=TENANT,
+        session_id="ses-1",
+    )
+
+    assert result.success is True
+    assert result.data[C.EXECUTOR_DATA_FINDINGS] == "the sub-agent's answer"
+    assert runner.calls == [
+        {"parent_agent_id": AGENT_ID, "target_agent_id": "agent-2", "task_instruction": "look it up", "session_id": "ses-1"}
+    ]
+
+
+async def test_delegate_call_outside_the_allowlist_is_denied() -> None:
+    """The delegate id must itself be allowlisted — ChatService only adds it when routes exist."""
+    executor, *_ = await _harness([])
+    executor.set_sub_agent_runner(_FakeSubAgentRunner())
+
+    with pytest.raises(ToolDeniedError):
+        await executor.execute_tool(
+            tool_id=C.DELEGATE_TOOL_ID,
+            arguments={C.DELEGATE_ARG_TARGET: "agent-2", C.DELEGATE_ARG_TASK: "look it up"},
+            agent_snapshot=_snapshot(),
+            tenant=TENANT,
+            session_id="ses-1",
+        )
+
+
+async def test_delegate_call_with_malformed_arguments_is_refused() -> None:
+    executor, *_ = await _harness([])
+    executor.set_sub_agent_runner(_FakeSubAgentRunner())
+
+    with pytest.raises(ToolExecutionError):
+        await executor.execute_tool(
+            tool_id=C.DELEGATE_TOOL_ID,
+            arguments={C.DELEGATE_ARG_TARGET: "agent-2"},
+            agent_snapshot=_snapshot(C.DELEGATE_TOOL_ID),
+            tenant=TENANT,
+            session_id="ses-1",
+        )
+
+
+async def test_delegate_call_without_a_session_id_is_refused() -> None:
+    """A delegate call needs a session to correlate the sub-agent's audit row."""
+    executor, *_ = await _harness([])
+    executor.set_sub_agent_runner(_FakeSubAgentRunner())
+
+    with pytest.raises(ToolExecutionError):
+        await executor.execute_tool(
+            tool_id=C.DELEGATE_TOOL_ID,
+            arguments={C.DELEGATE_ARG_TARGET: "agent-2", C.DELEGATE_ARG_TASK: "look it up"},
+            agent_snapshot=_snapshot(C.DELEGATE_TOOL_ID),
+            tenant=TENANT,
+        )
+
+
+async def test_delegate_call_without_a_runner_wired_is_refused() -> None:
+    executor, *_ = await _harness([])
+
+    with pytest.raises(ToolExecutionError):
+        await executor.execute_tool(
+            tool_id=C.DELEGATE_TOOL_ID,
+            arguments={C.DELEGATE_ARG_TARGET: "agent-2", C.DELEGATE_ARG_TASK: "look it up"},
+            agent_snapshot=_snapshot(C.DELEGATE_TOOL_ID),
+            tenant=TENANT,
+            session_id="ses-1",
+        )
+
+
+async def test_delegate_call_that_fails_answers_a_success_false_result() -> None:
+    """A failed/refused sub-agent run is an upstream failure (never raised), same as HTTP 500."""
+    executor, *_ = await _harness([])
+    executor.set_sub_agent_runner(_FakeSubAgentRunner(status="failed", findings=""))
+
+    result = await executor.execute_tool(
+        tool_id=C.DELEGATE_TOOL_ID,
+        arguments={C.DELEGATE_ARG_TARGET: "agent-2", C.DELEGATE_ARG_TASK: "look it up"},
+        agent_snapshot=_snapshot(C.DELEGATE_TOOL_ID),
+        tenant=TENANT,
+        session_id="ses-1",
+    )
+
+    assert result.success is False
+    assert result.data == {}

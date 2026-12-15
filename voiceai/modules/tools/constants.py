@@ -131,6 +131,21 @@ EXECUTOR_INTERNAL_SUMMARY_TEMPLATE: Final[str] = "internal:{name} in {ms}ms"
 EXECUTOR_TIMEOUT_SUMMARY_TEMPLATE: Final[str] = "tool timed out after {timeout}s"
 EXECUTOR_UNREACHABLE_SUMMARY: Final[str] = "tool endpoint unreachable"
 
+#: Local copy of the orchestration module's delegate-tool canonical id and
+#: argument keys (Feature 5) — cross-module literal-constant imports are
+#: banned (same precedent as `lead_lists/constants.py`'s auth-header copy),
+#: so the executor redeclares exactly what it needs to recognize the one
+#: canonical id that never backs a real `ToolDefinition` row.
+DELEGATE_TOOL_ID: Final[str] = "orchestration:delegate_to_agent"
+DELEGATE_ARG_TARGET: Final[str] = "target_agent_id"
+DELEGATE_ARG_TASK: Final[str] = "task_instruction"
+DELEGATE_INVALID_ARGS_MESSAGE: Final[str] = "delegate_to_agent requires target_agent_id and task_instruction strings."
+DELEGATE_UNWIRED_MESSAGE: Final[str] = "Delegation is not available."
+DELEGATE_STATUS_SUCCESS: Final[str] = "success"
+EXECUTOR_DELEGATE_SUMMARY_TEMPLATE: Final[str] = "delegate:{target} in {ms}ms"
+EXECUTOR_DELEGATE_FAILED_SUMMARY_TEMPLATE: Final[str] = "delegate:{target} failed"
+EXECUTOR_DATA_FINDINGS: Final[str] = "findings"
+
 #: Credential-cache seam (spec 0056 Phase-1; vault rows land in Phase-2).
 AUTH_CACHE_KEY_PREFIX: Final[str] = "tools:auth:"
 AUTH_CACHE_TTL_S: Final[int] = 300

@@ -30,7 +30,9 @@ MODULE: ModuleDef = ModuleDef(
     #   tests (10600 ceiling; split next).
     # spec 0081 P2: connect/resolve/link/policy/flip + binding HTTP surface +
     #   policy tests (12100 ceiling; split next).
-    max_lines=12100,
+    # Feature 5: delegate_to_agent dispatch branch + SubAgentRunnerPort +
+    #   setter + dispatch tests (12260 ceiling; split next).
+    max_lines=12260,
 )
 
 __all__ = [

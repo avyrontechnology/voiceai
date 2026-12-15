@@ -30,6 +30,7 @@ TENANT_ID_FLAGGED: frozenset[str] = frozenset(
         "voiceai/common/tenancy.py",  # spec 0020, M1a: ambient context vocabulary
         "voiceai/core/app_factory.py",  # spec 0020, M1b: tenant middleware binding
         "voiceai/core/container.py",  # spec 0020, M1b: scoped wiring (reads ambient tenant)
+        "voiceai/core/container_orchestration.py",  # Feature 5: SubAgentRunner tenant stamp
         "voiceai/database/base.py",  # spec 0020, M1b: the tenant_id field itself
         "voiceai/database/constants.py",  # spec 0020, M1b: TENANT_ID_FIELD literal
         "voiceai/database/scoped.py",  # spec 0020, M1b: the scoping choke point itself
@@ -109,6 +110,9 @@ TENANT_ID_FLAGGED: frozenset[str] = frozenset(
         "voiceai/modules/widget/utils.py",  # spec 0038 Phase E: minting docstring
         "voiceai/modules/widget/tests/test_service.py",  # spec 0038 Phase E: isolation pins
         "voiceai/modules/widget/tests/test_controller.py",  # spec 0038 Phase E: confused-deputy pins
+        "voiceai/modules/orchestration/sub_agent_runner.py",  # Feature 5: audit-row tenant stamp
+        "voiceai/modules/orchestration/tests/test_sub_agent_runner.py",  # Feature 5: tenant-stamp pins
+        "voiceai/modules/orchestration/tests/test_controller.py",  # Feature 5: isolation pins
     }
 )
 

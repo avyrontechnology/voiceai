@@ -50,6 +50,7 @@ from voiceai.modules import (  # noqa: E402
     knowledge,
     lead_lists,
     numbers,
+    orchestration,
     privacy,
     tools,
     voice,
@@ -79,6 +80,7 @@ ALL_MODULES: tuple[ModuleDef, ...] = (
     executions.MODULE,
     lead_lists.MODULE,
     widget.MODULE,
+    orchestration.MODULE,
 )
 
 __all__ = ["ALL_MODULES", "ModuleDef"]

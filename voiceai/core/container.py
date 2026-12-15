@@ -13,6 +13,8 @@ from voiceai.common.datetime_utils import utc_now
 from voiceai.common.logger import configure_logging, get_logger
 from voiceai.common.security import redact_secrets
 from voiceai.common.tenancy import current_tenant
+from voiceai.core.container_extras import build_lead_lists_service, build_widget_service
+from voiceai.core.container_orchestration import build_orchestration_service
 from voiceai.core.db import create_db
 from voiceai.core.environment import Environment, get_environment
 from voiceai.core.redis import create_redis, create_redis_cache
@@ -655,37 +657,6 @@ def _build_tools_service(db_client: Any, definitions: Any) -> Any:
     return tools
 
 
-def _build_lead_lists_service(db_client: Any) -> Any:
-    """Build the lead_lists service over scoped `lead_lists`/`campaign_leads` views (Feature 1)."""
-    from voiceai.database.constants import Collections
-    from voiceai.modules.lead_lists.models import CampaignLead, LeadList
-    from voiceai.modules.lead_lists.repository import LeadListsRepository
-    from voiceai.modules.lead_lists.service import LeadListsService
-
-    lists_view = _scoped_collection(db_client, Collections.LEAD_LISTS, LeadList)
-    leads_view = _scoped_collection(db_client, Collections.CAMPAIGN_LEADS, CampaignLead)
-    return LeadListsService(LeadListsRepository(lists_view, leads_view))
-
-
-def _build_widget_service(db_client: Any, definitions: Any) -> Any:
-    """Build the widget service: `_scoped_collection`'s admin view plus a raw hash-lookup view.
-
-    The public chat route authenticates before any tenant is known, so its
-    lookup needs the bare driver repository too — never `TenantScopedRepository`.
-    """
-    from voiceai.core.db import InMemoryDatabase
-    from voiceai.database.constants import Collections
-    from voiceai.database.repository import InMemoryRepository, MotorRepository
-    from voiceai.modules.widget.models import AgentWidgetSecret
-    from voiceai.modules.widget.repository import WidgetSecretsRepository
-    from voiceai.modules.widget.service import WidgetService
-
-    factory = InMemoryRepository if isinstance(db_client, InMemoryDatabase) else MotorRepository
-    unscoped = factory(db_client, Collections.AGENT_WIDGET_SECRETS, AgentWidgetSecret)
-    scoped = _scoped_collection(db_client, Collections.AGENT_WIDGET_SECRETS, AgentWidgetSecret)
-    return WidgetService(WidgetSecretsRepository(scoped, unscoped), definitions=definitions)
-
-
 def _build_credential_vault(environment: Any) -> Any:
     """Build the AES-GCM credential vault (spec 0056, Phase-2).
 
@@ -704,25 +675,28 @@ def _build_credential_vault(environment: Any) -> Any:
     return CredentialVault(environment.vault_master_key)
 
 
-def _build_tool_executor(db_client: Any, cache_client: Any, environment: Any, vault: Any) -> Any:
+def _build_tool_executor(
+    db_client: Any,
+    cache_client: Any,
+    environment: Any,
+    vault: Any,
+    agent_definitions: Any,
+    tools_service: Any,
+    orchestration_service: Any,
+) -> Any:
     """Build the tenant-scoped tool executor (spec 0056, Phase-1; spec 0059 store).
 
     Called per request (Factory): the tenant binds at construction through
     the scoped tools/logs/vault views, so a Singleton must never serve this
     (first-request pinning). The `tools_execute_enabled` flag gates at the
-    chat/voice seam (callers check before invoking), not here, so tests can
-    exercise the executor with the flag off.
+    chat/voice seam (callers check before invoking), not here.
 
-    Args:
-        db_client: `InMemoryDatabase` (tests/dev) or `MotorDatabase` (Atlas).
-        cache_client: Redis cache client or `None` (auth cache degrades).
-        environment: Process configuration (execute flag + timeout bounds).
-        vault: The process `CredentialVault` backing header resolution.
-
-    Returns:
-        A `ToolExecutor` over this request's tenant views.
+    Also wires this request's `SubAgentRunner` (Feature 5) via
+    `container_orchestration.wire_sub_agent_runner` (kept in its own file —
+    see that module's docstring).
     """
     from voiceai.common.tenancy import current_tenant
+    from voiceai.core.container_orchestration import wire_sub_agent_runner
     from voiceai.core.db import InMemoryDatabase
     from voiceai.database.constants import Collections
     from voiceai.database.repository import InMemoryRepository, MotorRepository
@@ -769,7 +743,9 @@ def _build_tool_executor(db_client: Any, cache_client: Any, environment: Any, va
         ),
     )
     auth = ToolAuthResolver(redis_cache=cache_client, credential_store=VaultCredentialStore(vault_views, vault))
-    return ToolExecutor(ToolsRepository(tools_view), LogsRepository(logs_view), auth)
+    executor = ToolExecutor(ToolsRepository(tools_view), LogsRepository(logs_view), auth)
+    wire_sub_agent_runner(executor, tenant_id, agent_definitions, tools_service, orchestration_service)
+    return executor
 
 
 def _vault_views_for(db_client: Any, tenant_id: str) -> Any:
@@ -1264,11 +1240,18 @@ class _AgentToolLinks:
         return propagated
 
 
-def _build_chat_service(db_client: Any, definitions: Any, tools_service: Any, tool_executor: Any) -> Any:
+def _build_chat_service(
+    db_client: Any, definitions: Any, tools_service: Any, tool_executor: Any, orchestration_service: Any, environment: Any
+) -> Any:
     """Build the chat service over a scoped sessions view (spec 0038, Phase D).
 
     Tool execution goes through the same per-request `tool_executor` the
     tools module's MCP route uses — never a chat-local shortcut.
+
+    `orchestration_service`/`environment.orchestration_enabled` wire
+    Feature 5's two-gate delegation check (see
+    `chat/service.py::ChatOrchestrationPort`); neither gate being open
+    costs this a no-op per-turn read.
     """
     from voiceai.database.constants import Collections
     from voiceai.modules.chat.adapters.llm import stream_chat_turn
@@ -1284,6 +1267,8 @@ def _build_chat_service(db_client: Any, definitions: Any, tools_service: Any, to
         stream=stream_chat_turn,
         tools_catalog=ChatToolsCatalog(tools_service),
         tool_executor=tool_executor,
+        orchestration=orchestration_service,
+        orchestration_enabled=environment.orchestration_enabled,
     )
 
 
@@ -1366,10 +1351,23 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     # link closes over the scoped definitions above, same ambient tenant.
     tools_service = providers.Factory(_build_tools_service, db_client, agent_definitions)
 
+    # Feature 5: declared before tool_executor so one instance threads into
+    # both the executor's SubAgentRunner and chat_service below.
+    orchestration_service = providers.Factory(build_orchestration_service, db_client, agent_definitions)
+
     # Spec 0056 execution lane: vault is tenant-free (Singleton safe), the
     # executor is per-request (Factory — same pinning hazard as tools_service).
     credential_vault = providers.Singleton(_build_credential_vault, environment)
-    tool_executor = providers.Factory(_build_tool_executor, db_client, redis_cache, environment, credential_vault)
+    tool_executor = providers.Factory(
+        _build_tool_executor,
+        db_client,
+        redis_cache,
+        environment,
+        credential_vault,
+        agent_definitions,
+        tools_service,
+        orchestration_service,
+    )
     integration_service = providers.Factory(_build_integration_service, db_client, credential_vault, environment)
     oauth_service = providers.Factory(_build_oauth_service, db_client, credential_vault, redis_cache, environment)
     mcp_server_router = providers.Factory(_build_mcp_server_router, tools_service, tool_executor)
@@ -1389,9 +1387,11 @@ class VoiceAIContainer(containers.DeclarativeContainer):
 
     # Chat/lead_lists/widget: per-request tenant views (Factory, never
     # Singleton — same pinning hazard as every other scoped view above).
-    chat_service = providers.Factory(_build_chat_service, db_client, agent_definitions, tools_service, tool_executor)
-    lead_lists_service = providers.Factory(_build_lead_lists_service, db_client)
-    widget_service = providers.Factory(_build_widget_service, db_client, agent_definitions)
+    chat_service = providers.Factory(
+        _build_chat_service, db_client, agent_definitions, tools_service, tool_executor, orchestration_service, environment
+    )
+    lead_lists_service = providers.Factory(build_lead_lists_service, db_client)
+    widget_service = providers.Factory(build_widget_service, db_client, agent_definitions)
 
     # Voice Module
     voice_call_service = providers.Factory(
@@ -1490,6 +1490,7 @@ def build_container(env: Environment | None = None) -> VoiceAIContainer:
             "voiceai.modules.executions.controller",
             "voiceai.modules.lead_lists.controller",
             "voiceai.modules.widget.controller",
+            "voiceai.modules.orchestration.controller",
         ]
     )
 
