@@ -444,15 +444,12 @@ class TaskManager(BaseManager):
         return bool(self.s2s_config) and self._is_conversation_task()
 
     def _is_browser_leg(self) -> bool:
-        """Playground/test socket leg: default IO handlers over the browser
-        websocket, as opposed to a telephony carrier leg or dashboard
-        turn-based session. s2s tasks are excluded — they consume the same
-        llm queue in _s2s_text_loop, and two consumers would split-brain
-        typed turns between them."""
-        if self.turn_based_conversation or self.is_web_based_call:
-            return False
-        tools_config = (self.task_config or {}).get("tools_config", {}) or {}
-        return (tools_config.get("input") or {}).get("provider") == "default"
+        """Browser-leg socket: default IO handlers over the browser websocket.
+
+        Moved to `voiceai.modules.voice.session.chat` (spec 0032); this
+        delegator keeps legacy callers stable.
+        """
+        return _voice_chat.is_browser_leg(self)
 
     async def _forward_browser_text(self, text, role, asr_turn_id=None):
         """Forward one transcript line to the Live Talk / chat panel.

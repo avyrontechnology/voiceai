@@ -16,7 +16,7 @@ from voiceai.common.logger import get_logger
 from voiceai.modules.voice.adapters.function_runtime import create_ws_data_packet
 from voiceai.modules.voice.constants import MODULE_NAME
 
-__all__ = ["ChatSession", "drain_pending_chat_forward", "forward_browser_text"]
+__all__ = ["ChatSession", "drain_pending_chat_forward", "forward_browser_text", "is_browser_leg"]
 
 logger = get_logger(MODULE_NAME)
 
@@ -27,8 +27,27 @@ class ChatSession(Protocol):
     tools: Any
     _forwarded_chat_texts: Any
     _pending_chat_forward: Any
+    turn_based_conversation: Any
+    is_web_based_call: Any
+    task_config: Any
+    s2s_config: Any
 
     def _is_browser_leg(self) -> bool: ...
+    def _is_conversation_task(self) -> bool: ...
+
+
+def is_browser_leg(session: ChatSession) -> bool:
+    """Browser-leg socket (playground or the embeddable widget), as opposed to
+    a telephony carrier leg or dashboard turn-based session. s2s is excluded —
+    it forwards its own InputTranscripts via a separate consumer. getattr, not
+    a plain attribute read: some callers are partially-built test doubles."""
+    is_s2s = getattr(session, "s2s_config", None) and session._is_conversation_task()
+    if session.turn_based_conversation or is_s2s:
+        return False
+    if session.is_web_based_call:
+        return True
+    tools_config = (session.task_config or {}).get("tools_config", {}) or {}
+    return (tools_config.get("input") or {}).get("provider") == "default"
 
 
 async def forward_browser_text(session: ChatSession, text: Any, role: Any, asr_turn_id: Any = None) -> None:

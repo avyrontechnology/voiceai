@@ -432,11 +432,13 @@ async def test_dtmf_consumer_suppressed_for_s2s_calls():
 # ---------------------------------------------------------------------------
 
 
-def _browser_leg_double(provider="default", turn_based=False, web=False):
+def _browser_leg_double(provider="default", turn_based=False, web=False, s2s=False):
     tm = MagicMock()
     tm.turn_based_conversation = turn_based
     tm.is_web_based_call = web
     tm.task_config = {"tools_config": {"input": {"provider": provider}}}
+    tm.s2s_config = {"provider": "openai"} if s2s else None
+    tm._is_conversation_task = lambda: True
     tm._is_browser_leg = TaskManager._is_browser_leg.__get__(tm, TaskManager)
     return tm
 
@@ -447,7 +449,11 @@ def test_browser_leg_predicate_true_only_for_default_socket_legs():
     assert _browser_leg_double()._is_browser_leg() is True
     assert _browser_leg_double(provider="plivo")._is_browser_leg() is False
     assert _browser_leg_double(turn_based=True)._is_browser_leg() is False
-    assert _browser_leg_double(web=True)._is_browser_leg() is False
+    # Web-based calls (playground Talk mode, the embeddable widget) ARE browser legs —
+    # this is what makes the Live Transcript panel receive the caller's spoken turns.
+    assert _browser_leg_double(web=True)._is_browser_leg() is True
+    # ...except for s2s, which forwards its own InputTranscripts via a separate consumer.
+    assert _browser_leg_double(web=True, s2s=True)._is_browser_leg() is False
 
 
 def test_browser_leg_predicate_survives_null_tools_config():
