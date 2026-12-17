@@ -138,6 +138,7 @@ message TalkoLoginResponse {
     string email = 6;
     string name = 7;
     bool is_active = 8;
+    bool is_obotaai_enabled = 9; // per-user AND per-partner flag, same semantics as the login token claim
 }
 
 // The response message for token validation.

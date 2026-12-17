@@ -58,7 +58,10 @@ MODULE: ModuleDef = ModuleDef(
     # the resolver tell "unrecognized" apart from "ours, just revoked" so
     # a console-core outage can't turn a clean 401 into a 500 — measured
     # at 9314.
-    max_lines=9400,
+    # Raised again from 9400: centralized login now also honors
+    # console-core's is_obotaai_enabled flag (spec-0082), not just
+    # is_active, plus its dedicated test module — measured at 9553.
+    max_lines=9600,
 )
 
 __all__ = [

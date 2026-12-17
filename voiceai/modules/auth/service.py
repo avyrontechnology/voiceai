@@ -237,6 +237,12 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                 if profile is not None:
                     # TalkoLogin succeeded - create or update user locally
                     role = self._console_hierarchy_to_role(profile.get("role_hierarchy"))
+                    # Console-core's own account state AND its per-user/per-partner
+                    # Obotaai-enablement flag both gate this product's login --
+                    # either one being off means this account is disabled here.
+                    is_disabled = not profile.get("is_active", True) or not profile.get(
+                        "is_obotaai_enabled", True
+                    )
                     user = await self._users.get_by_email(email)
                     if user is None:
                         # Create new user from profile
@@ -247,7 +253,7 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                             password_hash="",  # No local password - auth via console-core
                             role=role,
                             partner_id=profile.get("partner_id"),
-                            is_active=profile.get("is_active", True),
+                            disabled=is_disabled,
                         )
                         await self._users.create(user)
                     else:
@@ -255,13 +261,22 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                         if user.partner_id != profile.get("partner_id"):
                             user.partner_id = profile.get("partner_id")
                             await self._users.update_version(user)
-                        if user.disabled != (not profile.get("is_active", True)):
-                            user.disabled = not profile.get("is_active", True)
+                        if user.disabled != is_disabled:
+                            user.disabled = is_disabled
                             await self._users.update_version(user)
                         if user.role != role:
                             user.role = role
                             await self._users.update_version(user)
-                    
+
+                    if is_disabled:
+                        await self.audit(
+                            "login_failed",
+                            email=email.strip().lower(),
+                            detail="obotaai access disabled",
+                            tenant_id=user.tenant_id or user.org_id,
+                        )
+                        raise ForbiddenError("This account cannot access Obotaai")
+
                     legacy = await self._new_session(
                         user.user_id, user.org_id, ttl_s=C.REMEMBER_TTL_S if remember else C.SESSION_TTL_S, tenant_id=user.tenant_id
                     )
@@ -272,6 +287,10 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                         "login", user_id=user.user_id, email=user.email, tenant_id=user.tenant_id or user.org_id
                     )
                     return user, SessionTokens(legacy_token=legacy, access_token=access, refresh_token=refresh)
+            except ForbiddenError:
+                # Real, authoritative denial from console-core -- never mask
+                # it as a transport failure by falling through to local auth.
+                raise
             except Exception as exc:
                 # gRPC failed - fall through to local auth
                 logger.warning("Central login via gRPC failed: %s", exc)
