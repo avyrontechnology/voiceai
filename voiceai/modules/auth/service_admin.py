@@ -302,7 +302,7 @@ class AuthAdminMixin(AuthServiceBase):
         """
         ensure_authenticated(principal)
         ensure_permitted(principal.has_role("admin"), "Requires admin role or higher")
-        local = [i for i in await self._store.list_invites() if not i.accepted and i.org_id == principal.org_id]
+        local = [i for i in await self._store.list_invites() if not i.accepted and self._in_scope(i.tenant_id, i.org_id, principal)]
 
         if get_environment().talko_central_login:
             caller = await self._store.get_user(principal.user_id)
@@ -365,7 +365,7 @@ class AuthAdminMixin(AuthServiceBase):
         ensure_permitted(principal.has_role("admin"), "Requires admin role or higher")
         invite = await self._store.get_invite(invite_id)
         if invite is not None:
-            self._ensure_same_org(invite.org_id, principal, "Invite")
+            self._ensure_same_scope(invite.tenant_id, invite.org_id, principal, "Invite")
             await self._store.delete_invite(invite_id)
             await self.audit(
                 "invite_revoked",
@@ -412,7 +412,7 @@ class AuthAdminMixin(AuthServiceBase):
         """
         ensure_authenticated(principal)
         ensure_permitted(principal.has_role("admin"), "Requires admin role or higher")
-        return [u for u in await self._store.list_users() if u.org_id == principal.org_id]
+        return [u for u in await self._store.list_users() if self._in_scope(u.tenant_id, u.org_id, principal)]
 
     async def _assert_last_owner_safe(self, target: User) -> None:
         """Reject de-powering the target org's last active owner (shared by role/delete)."""
@@ -421,7 +421,9 @@ class AuthAdminMixin(AuthServiceBase):
         owners = [
             u
             for u in await self._store.list_users()
-            if u.role == "owner" and not u.disabled and u.org_id == target.org_id
+            if u.role == "owner"
+            and not u.disabled
+            and self._same_scope(u, target)
         ]
         if len(owners) <= 1:
             raise InvalidRequestError("Cannot remove the last active owner")
@@ -448,7 +450,7 @@ class AuthAdminMixin(AuthServiceBase):
         """
         actor = await self._require_owner(principal)
         target: User = ensure_found(await self._store.get_user(target_id), "User not found")
-        self._ensure_same_org(target.org_id, principal, "User")
+        self._ensure_same_scope(target.tenant_id, target.org_id, principal, "User")
         if target.user_id == actor.user_id:
             raise InvalidRequestError("Cannot change your own role")
         await self._assert_last_owner_safe(target)
@@ -503,7 +505,7 @@ class AuthAdminMixin(AuthServiceBase):
         """
         actor = await self._require_owner(principal)
         target: User = ensure_found(await self._store.get_user(target_id), "User not found")
-        self._ensure_same_org(target.org_id, principal, "User")
+        self._ensure_same_scope(target.tenant_id, target.org_id, principal, "User")
         if target.user_id == actor.user_id:
             raise InvalidRequestError("Cannot delete yourself")
         await self._assert_last_owner_safe(target)

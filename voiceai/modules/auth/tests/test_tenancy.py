@@ -96,6 +96,7 @@ async def test_last_owner_guard_counts_per_org() -> None:
         password_hash="x",
         role="owner",
         org_id="acme",
+        tenant_id="a" * 24,
         disabled=True,
     )
     await store.save_user(dormant)
@@ -105,6 +106,7 @@ async def test_last_owner_guard_counts_per_org() -> None:
         password_hash="x",
         role="owner",
         org_id="globex",
+        tenant_id="b" * 24,
     )
     await store.save_user(globex_owner)
 

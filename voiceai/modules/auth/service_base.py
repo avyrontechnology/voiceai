@@ -128,6 +128,40 @@ class AuthServiceBase:
         if row_tenant_id != principal.tenant_id:
             raise AuthNotFoundError(f"{what} not found")
 
+    #: Tenant values that mean "not stamped yet" (legacy rows / hand-built principals).
+    _UNSTAMPED: frozenset[str | None] = frozenset({None, "", "default", "system"})
+
+    def _in_scope(self, tenant_id: str | None, org_id: str | None, principal: Principal) -> bool:
+        """Report whether a row belongs to the caller's tenant (spec 0083).
+
+        Every Obotaai user shares `org_id="default"`, so org alone cannot
+        separate partners. When either side carries a concrete stamped tenant
+        the tenants must match exactly; only when both are legacy/unstamped
+        does the old org comparison apply.
+        """
+        caller = None if principal.tenant_id in self._UNSTAMPED else principal.tenant_id
+        row = None if tenant_id in self._UNSTAMPED else tenant_id
+        if caller is not None or row is not None:
+            return caller == row
+        return org_id == principal.org_id
+
+    def _same_scope(self, a: User, b: User) -> bool:
+        """Report whether two user rows share an isolation boundary (stamped tenant, else org)."""
+        ta = None if a.tenant_id in self._UNSTAMPED else a.tenant_id
+        tb = None if b.tenant_id in self._UNSTAMPED else b.tenant_id
+        return ta == tb if (ta is not None or tb is not None) else a.org_id == b.org_id
+
+    def _ensure_same_scope(
+        self, row_tenant_id: str | None, row_org_id: str | None, principal: Principal, what: str
+    ) -> None:
+        """Reject a row from another tenant as not-found (spec 0083, no existence oracle).
+
+        Raises:
+            AuthNotFoundError: When the row is outside the caller's tenant.
+        """
+        if not self._in_scope(row_tenant_id, row_org_id, principal):
+            raise AuthNotFoundError(f"{what} not found")
+
     async def _require_owner(self, principal: Principal) -> Principal:
         """Return the acting principal, gated to owners (401 then 403)."""
         ensure_authenticated(principal)

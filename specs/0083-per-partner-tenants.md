@@ -32,6 +32,13 @@ tenant on first use. Isolation then rides the existing tenancy layer
   where it differs. A profile with no `partner_id` is **denied**
   (`ForbiddenError("This account is not linked to a partner")`) — never
   placed in the shared default tenant.
+- `voiceai/modules/auth/service_base.py` / `service_admin.py`: user and invite
+  administration (list users, list/delete invites, set role, delete user,
+  last-owner guard) was filtered by `org_id`, which is `"default"` for every
+  user, so an owner of one partner could list, re-role and delete users of
+  every other partner. It now compares the stamped tenant (`_in_scope`): if
+  either side has a concrete tenant the tenants must match; only two
+  unstamped legacy rows fall back to the org comparison.
 - `voiceai/tooling/reassign_default_tenant.py`: operator CLI
   `--partner-id <uuid> [--apply]`; dry-run (counts only) unless `--apply`.
 
@@ -58,7 +65,8 @@ operator tool lives in `voiceai/tooling/`. No new cross-module imports.
 `modules/auth/tests/test_login_console_delegation.py`: two partners get
 different tenants; same partner reuses one tenant; existing unstamped user is
 re-stamped; missing partner denied; disabled user creates no tenant.
-`tests/arch/tooling`: reassign tool dry-run/apply counts.
+`modules/auth/tests/test_tenant_scoped_admin.py`: list/role/delete are tenant-scoped, legacy rows stay in the legacy scope.
+`tests/arch/test_reassign_default_tenant.py`: reassign tool dry-run/apply counts.
 
 ## Verification
 
