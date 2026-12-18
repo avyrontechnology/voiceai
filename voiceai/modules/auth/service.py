@@ -243,6 +243,18 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                     is_disabled = not profile.get("is_active", True) or not profile.get(
                         "is_obotaai_enabled", True
                     )
+                    partner_id = (profile.get("partner_id") or "").strip()
+                    if not partner_id and not is_disabled:
+                        # Spec 0083: never fall back to the shared default tenant.
+                        await self.audit(
+                            "login_failed",
+                            email=email.strip().lower(),
+                            detail="no partner on console profile",
+                        )
+                        raise ForbiddenError("This account is not linked to a partner")
+                    tenant_hex = (
+                        await self.tenant_for_partner(partner_id) if partner_id and not is_disabled else None
+                    )
                     user = await self._users.get_by_email(email)
                     if user is None:
                         # Create new user from profile
@@ -253,6 +265,7 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                             password_hash="",  # No local password - auth via console-core
                             role=role,
                             partner_id=profile.get("partner_id"),
+                            tenant_id=tenant_hex,
                             disabled=is_disabled,
                         )
                         await self._users.create(user)
@@ -260,6 +273,9 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                         # Update existing user with UUID partner_id from console-core
                         if user.partner_id != profile.get("partner_id"):
                             user.partner_id = profile.get("partner_id")
+                            await self._users.update_version(user)
+                        if tenant_hex is not None and user.tenant_id != tenant_hex:
+                            user.tenant_id = tenant_hex
                             await self._users.update_version(user)
                         if user.disabled != is_disabled:
                             user.disabled = is_disabled

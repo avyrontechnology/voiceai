@@ -11,6 +11,8 @@ program grew `service.py` past the 800-line canonical budget.
 
 from __future__ import annotations
 
+import asyncio
+
 from bson import ObjectId
 
 from voiceai.common.errors import ConflictError
@@ -57,6 +59,32 @@ class AuthIdentityMixin(AuthServiceBase):
         if via_slug is not None:
             return via_slug.tenant_id
         return principal.org_id
+
+    async def tenant_for_partner(self, partner_id: str, name: str | None = None) -> str:
+        """Return the tenant hex for a console partner, creating it on first use (spec 0083).
+
+        Args:
+            partner_id: The console-core partner UUID asserted by `TalkoLogin`.
+            name: Optional display name for a newly created tenant.
+
+        Returns:
+            The ObjectId hex of the tenant whose slug is the partner id.
+        """
+        slug = partner_id.strip().lower()
+        lock = self.__dict__.setdefault("_partner_tenant_lock", asyncio.Lock())
+        async with lock:
+            existing = await self._store.get_tenant_by_slug(slug)
+            if existing is not None:
+                return existing.tenant_id
+            tenant = Tenant(
+                tenant_id=str(ObjectId()),
+                slug=slug,
+                name=name or f"Partner {slug[:8]}",
+                plan=C.DEFAULT_PLAN,
+                created_by="console-login",
+            )
+            await self._store.save_tenant(tenant)
+            return tenant.tenant_id
 
     async def create_tenant(
         self, principal: Principal, slug: str, name: str, plan: str = C.DEFAULT_PLAN

@@ -138,3 +138,89 @@ class TestLoginObotaaiGate:
         # (empty local password_hash never verifies) -- asserting the type above
         # already proves it didn't, and no second login_failed event got logged.
         assert [e.type for e in store.events].count("login_failed") == 1
+
+
+@pytest.mark.asyncio
+class TestLoginPerPartnerTenant:
+    """Spec 0083: each console partner gets its own tenant -- no shared default."""
+
+    async def _login(self, service, store, client, email, ip):
+        with _patched_env(True), _patched_client(client):
+            return await service.login(email, "whatever", False, client_ip=ip)
+
+    async def test_two_partners_get_distinct_tenants(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        client = AsyncMock()
+
+        client.talko_login = AsyncMock(return_value=_profile())
+        a, _ = await self._login(service, store, client, "a@x.test", "10.1.0.1")
+        client.talko_login = AsyncMock(
+            return_value=_profile(
+                user_id="usr_console2",
+                partner_id="22222222-2222-2222-2222-222222222222",
+                email="b@x.test",
+            )
+        )
+        b, _ = await self._login(service, store, client, "b@x.test", "10.1.0.2")
+
+        assert a.tenant_id and b.tenant_id
+        assert a.tenant_id != b.tenant_id
+        assert {t.slug for t in store.tenants.values()} == {
+            "11111111-1111-1111-1111-111111111111",
+            "22222222-2222-2222-2222-222222222222",
+        }
+
+    async def test_same_partner_reuses_one_tenant(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        client = AsyncMock()
+
+        client.talko_login = AsyncMock(return_value=_profile())
+        a, _ = await self._login(service, store, client, "a@x.test", "10.1.0.3")
+        client.talko_login = AsyncMock(
+            return_value=_profile(user_id="usr_console2", email="c@x.test")
+        )
+        c, _ = await self._login(service, store, client, "c@x.test", "10.1.0.4")
+
+        assert a.tenant_id == c.tenant_id
+        assert len(store.tenants) == 1
+
+    async def test_existing_unstamped_user_is_restamped_on_login(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        client = AsyncMock()
+        client.talko_login = AsyncMock(return_value=_profile())
+
+        user, _ = await self._login(service, store, client, "member@x.test", "10.1.0.5")
+        store.users[user.user_id].tenant_id = None  # legacy row from before spec 0083
+
+        user, tokens = await self._login(service, store, client, "member@x.test", "10.1.0.6")
+
+        assert user.tenant_id == next(iter(store.tenants.values())).tenant_id
+        assert store.users[user.user_id].tenant_id == user.tenant_id
+
+    async def test_profile_without_partner_is_denied(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        client = AsyncMock()
+        client.talko_login = AsyncMock(return_value=_profile(partner_id=""))
+
+        with _patched_env(True), _patched_client(client):
+            with pytest.raises(ForbiddenError):
+                await service.login("member@x.test", "whatever", False, client_ip="10.1.0.7")
+
+        assert store.tenants == {}
+        assert store.users == {}
+
+    async def test_disabled_user_does_not_create_a_tenant(self):
+        store = FakeAuthStore()
+        service = _make_service(store)
+        client = AsyncMock()
+        client.talko_login = AsyncMock(return_value=_profile(is_obotaai_enabled=False))
+
+        with _patched_env(True), _patched_client(client):
+            with pytest.raises(ForbiddenError):
+                await service.login("member@x.test", "whatever", False, client_ip="10.1.0.8")
+
+        assert store.tenants == {}
