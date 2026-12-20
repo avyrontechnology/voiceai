@@ -15,3 +15,10 @@
 - Stuck money: attempts with `billing_state=pending` are retried by the worker every ~30 ticks; `failed` means console-core
   refused (no wallet / insufficient balance) and is never retried: fix the wallet, then flip it back to `pending` by hand.
 - `unknown` attempts are never redialed; a late webhook still resolves them.
+
+## Compliance (spec 0087)
+
+- DNC: `POST /api/v1/campaigns/dnc {"phones": [...]}`; effective at the next dial decision, including recipients already queued.
+- A recipient `skipped` with `skip_reason` = `consent` / `unsupported_country` / `no_calling_window`, or `dnc`, was withheld on purpose.
+- Many `pending` recipients with a future `queue_at` after hours is normal (window deferral); the campaign resumes at opening time.
+- Change a rule: ship a new `policies/<pack>.json` and bump `DEFAULT_POLICY_PACK`; no logic change.

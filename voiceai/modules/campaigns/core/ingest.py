@@ -6,8 +6,10 @@ import csv
 import io
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.core.zones import valid_zone
 
 NON_DIGITS = re.compile(r"[^\d]")
 SEPARATORS = re.compile(r"[\s\-().]")
@@ -18,7 +20,7 @@ INDIAN_MOBILE = re.compile(r"^[6-9]\d{9}$")
 class ParsedChunk:
     """Result of parsing one chunk. `carry` is the unfinished last line to prepend to the next chunk."""
 
-    rows: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    rows: list[tuple[str, dict[str, str], dict[str, str]]] = field(default_factory=list)
     errors: list[tuple[int, str]] = field(default_factory=list)
     header: list[str] | None = None
     carry: str = ""
@@ -43,6 +45,18 @@ def normalize_phone(raw: str, default_cc: str = C.DEFAULT_COUNTRY_CODE) -> str |
     if not C.MIN_PHONE_DIGITS <= len(digits) <= C.MAX_PHONE_DIGITS:
         return None
     return "+" + digits
+
+
+def bad_compliance_value(meta: dict[str, str]) -> str | None:
+    """Per-row error for an unusable timezone / consent timestamp (never silently ignored)."""
+    if "timezone" in meta and not valid_zone(meta["timezone"]):
+        return "invalid timezone"
+    if "consent_at" in meta:
+        try:
+            datetime.fromisoformat(meta["consent_at"])
+        except ValueError:
+            return "invalid consent_at"
+    return None
 
 
 def sanitize_variable(value: str) -> str:
@@ -74,6 +88,14 @@ def parse_chunk(
         if phone is None:
             out.errors.append((out.next_line, "invalid phone"))
             continue
+        meta = {k: row.pop(k).strip() for k in C.COMPLIANCE_COLUMNS if row.get(k, "").strip()}
+        row.pop("timezone", None)
+        row.pop("consent_source", None)
+        row.pop("consent_at", None)
+        problem = bad_compliance_value(meta)
+        if problem:
+            out.errors.append((out.next_line, problem))
+            continue
         variables = {k: sanitize_variable(v) for k, v in list(row.items())[: C.MAX_VARIABLES] if k}
-        out.rows.append((phone, variables))
+        out.rows.append((phone, variables, meta))
     return out

@@ -14,6 +14,7 @@ from voiceai.modules.campaigns.ports import (
     CampaignStore,
     Clock,
     CompliancePolicy,
+    Decision,
     DialAccepted,
     DialProvider,
     IdGenerator,
@@ -46,7 +47,7 @@ class Dialer:
     unit: Unit = unit_random
 
     async def run_one(self, recipient: Recipient, token: str) -> str:
-        """Returns the outcome label: released|dialed|rejected|unknown|lost."""
+        """Returns the outcome label: released|deferred|withheld|dialed|rejected|unknown|lost."""
         from datetime import timedelta
 
         campaign = await self.campaigns.get(recipient.campaign_id)
@@ -63,11 +64,14 @@ class Dialer:
                 lease_until=None,
             )
             return "released" if ok else "lost"
-        if not await self.billing.can_afford(campaign) or not await self.compliance.allows(campaign, recipient, now):
+        if not await self.billing.can_afford(campaign):
             ok = await self.recipients.cas(
                 recipient.recipient_id, expected=leased, token=token, new=C.RecipientStatus.SKIPPED, lease_until=None
             )
             return "released" if ok else "lost"
+        decision = await self.compliance.evaluate(campaign, recipient, now)
+        if decision.kind != "allow":
+            return await self._withheld(recipient, token, decision)
         grace = now + timedelta(seconds=C.DIAL_GRACE_SECONDS)
         if not await self.recipients.cas(
             recipient.recipient_id,
@@ -133,6 +137,31 @@ class Dialer:
             attempt, recipient, C.AttemptState.FAILED, C.RecipientStatus.FAILED, token, reason=result.reason
         )
         return "rejected"
+
+    async def _withheld(self, recipient: Recipient, token: str, decision: Decision) -> str:
+        """Compliance said no: re-queue until the window opens, or finish the recipient as dnc/skipped."""
+        leased = C.RecipientStatus.LEASED
+        if decision.kind == "defer":
+            ok = await self.recipients.cas(
+                recipient.recipient_id,
+                expected=leased,
+                token=token,
+                new=C.RecipientStatus.PENDING,
+                queue_at=decision.until,
+                lease_token=None,
+                lease_until=None,
+            )
+            return "deferred" if ok else "lost"
+        status = C.RecipientStatus.DNC if decision.kind == "dnc" else C.RecipientStatus.SKIPPED
+        ok = await self.recipients.cas(
+            recipient.recipient_id,
+            expected=leased,
+            token=token,
+            new=status,
+            lease_until=None,
+            skip_reason=decision.reason,
+        )
+        return "withheld" if ok else "lost"
 
     async def _finish(
         self,

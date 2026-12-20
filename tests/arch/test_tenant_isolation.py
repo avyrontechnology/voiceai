@@ -25,6 +25,22 @@ SOURCE_ROOTS = (
 #: that first need tenancy — never in advance.
 TENANT_ID_FLAGGED: frozenset[str] = frozenset(
     {
+        "voiceai/modules/campaigns/adapters/auth_partner.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/adapters/memory.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/adapters/mongo.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/bench.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/controller.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/core/policy.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/exceptions.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/ports.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/service.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/static_methods.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/tests/test_compliance.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/tests/test_controller.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/tests/test_stores.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/tests/test_talko_dial.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/tests/world.py",  # spec 0084: tenant-scoped campaigns
+        "voiceai/modules/campaigns/utils.py",  # spec 0084: tenant-scoped campaigns
         "voiceai/modules/executions/tests/test_executions_unit.py",  # spec 0080
         "voiceai/common/keys.py",
         "voiceai/common/tenancy.py",  # spec 0020, M1a: ambient context vocabulary

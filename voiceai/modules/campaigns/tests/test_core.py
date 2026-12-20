@@ -84,7 +84,7 @@ def test_parse_chunk_resumes_across_chunk_boundaries():
     last = parse_chunk(carry, header, line, final=True)
     rows += last.rows
     errors += last.errors
-    assert rows == whole.rows == [("+919876543210", {"name": "Asha"}), ("+919123456780", {"name": "Evil"})]
+    assert rows == whole.rows == [("+919876543210", {"name": "Asha"}, {}), ("+919123456780", {"name": "Evil"}, {})]
     assert errors == whole.errors == [(3, "invalid phone")]
 
 
@@ -92,4 +92,4 @@ def test_parse_chunk_missing_phone_column_and_blank_lines():
     out = parse_chunk("name,city\nA,B\n", None, 0, final=True)
     assert out.errors[0] == (1, "missing phone column")
     ok = parse_chunk("PHONE\n\n9876543210\n", None, 0, final=True)
-    assert ok.rows == [("+919876543210", {})]
+    assert ok.rows == [("+919876543210", {}, {})]

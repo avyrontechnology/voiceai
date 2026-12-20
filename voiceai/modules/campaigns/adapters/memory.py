@@ -11,6 +11,7 @@ from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
 from voiceai.modules.campaigns.ports import (
     BillingRejected,
     ChargeResult,
+    Decision,
     DialAccepted,
     DialRejected,
     DialResult,
@@ -303,9 +304,9 @@ class AllowAll:
         """Can afford."""
         return True
 
-    async def allows(self, campaign: Campaign, recipient: Recipient, now: datetime) -> bool:
-        """Allows."""
-        return True
+    async def evaluate(self, campaign: Campaign, recipient: Recipient, now: datetime) -> Decision:
+        """Everything is allowed in fake mode."""
+        return Decision("allow")
 
     async def charge_call(self, *, partner_id: str, charge_ref: str, talk_seconds: int) -> ChargeResult:
         """Nothing is billed in fake mode."""
@@ -371,3 +372,32 @@ class MemoryUploadStore:
     async def save(self, session: UploadSession) -> None:
         """Save."""
         self.rows[session.upload_id] = session
+
+
+class MemoryDncStore:
+    """Per-tenant do-not-call list."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, set[str]] = {}
+
+    async def add(self, tenant_id: str, phones: list[str], source: str, created_by: str | None) -> int:
+        """Add; returns how many were new."""
+        bucket = self.rows.setdefault(tenant_id, set())
+        fresh = set(phones) - bucket
+        bucket |= fresh
+        return len(fresh)
+
+    async def remove(self, tenant_id: str, phones: list[str]) -> int:
+        """Remove; returns how many existed."""
+        bucket = self.rows.get(tenant_id, set())
+        gone = set(phones) & bucket
+        bucket -= gone
+        return len(gone)
+
+    async def contains(self, tenant_id: str, phone: str) -> bool:
+        """Blocked for this tenant?"""
+        return phone in self.rows.get(tenant_id, ())
+
+    async def list_page(self, tenant_id: str, after: str | None, limit: int) -> list[str]:
+        """Phones after the cursor."""
+        return [p for p in sorted(self.rows.get(tenant_id, ())) if after is None or p > after][:limit]

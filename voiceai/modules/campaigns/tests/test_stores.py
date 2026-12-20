@@ -36,7 +36,13 @@ def _mongo_db():
 @pytest.fixture(params=["memory", "mongo"])
 async def stores(request):
     if request.param == "memory":
-        return M.MemoryCampaignStore(), M.MemoryRecipientStore(), M.MemoryAttemptStore(), M.MemoryUploadStore()
+        return (
+            M.MemoryCampaignStore(),
+            M.MemoryRecipientStore(),
+            M.MemoryAttemptStore(),
+            M.MemoryUploadStore(),
+            M.MemoryDncStore(),
+        )
     from voiceai.modules.campaigns.adapters import mongo as G
 
     db = _mongo_db()
@@ -49,6 +55,7 @@ async def stores(request):
         G.MongoRecipientStore(db, ix),
         G.MongoAttemptStore(db, ix),
         G.MongoUploadStore(db, ix),
+        G.MongoDncStore(db, ix),
     )
 
 
@@ -213,3 +220,15 @@ async def test_recount_detects_and_repairs_injected_drift(stores):
     assert await recs.recount("c1") == {RS.PENDING: 5}
     assert await recs.count_by_status("c1") == {RS.PENDING: 4}
     assert await recs.recount("c1") == {}
+
+
+async def test_dnc_store_is_tenant_scoped_idempotent_and_paged(stores):
+    dnc = stores[4]
+    assert await dnc.add("t1", ["+919000000001", "+919000000002"], "manual", "u1") == 2
+    assert await dnc.add("t1", ["+919000000002", "+919000000003"], "manual", "u1") == 1
+    assert await dnc.contains("t1", "+919000000001") and not await dnc.contains("t2", "+919000000001")
+    assert await dnc.list_page("t2", None, 10) == []
+    assert await dnc.list_page("t1", None, 2) == ["+919000000001", "+919000000002"]
+    assert await dnc.list_page("t1", "+919000000002", 2) == ["+919000000003"]
+    assert await dnc.remove("t1", ["+919000000001", "+919999999999"]) == 1
+    assert not await dnc.contains("t1", "+919000000001")

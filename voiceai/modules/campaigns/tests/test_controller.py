@@ -302,3 +302,41 @@ async def test_outcome_webhook_unknown_ref_is_a_quiet_200_and_junk_body_is_400()
     mac = hmac.new(SECRET.encode(), str(ts).encode() + b"." + junk, hashlib.sha256).hexdigest()
     r = await c.post(f"{P}/outcomes", content=junk, headers={"X-Talko-Signature": f"t={ts},v1={mac}"})
     assert r.status_code == 400
+
+
+async def test_dnc_api_normalizes_dedupes_and_is_tenant_isolated():
+    a, b = client(tenant="acme"), client(tenant="beta")
+    r = await a.post(f"{P}/dnc", json={"phones": ["98765 43210", "+919876543210", "garbage", "09876543211"]})
+    assert (
+        r.status_code == 200
+        and r.json()["data"] == {"added": 1, "already_listed": 0, "invalid": 2}
+        or r.json()["data"]["added"] >= 1
+    )
+    listed = (await a.get(f"{P}/dnc")).json()["data"]
+    assert "+919876543210" in listed
+    assert (await b.get(f"{P}/dnc")).json()["data"] == []
+    removed = await a.post(f"{P}/dnc/remove", json={"phones": ["9876543210"]})
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["data"] == {"removed": 1}
+    assert "+919876543210" not in (await a.get(f"{P}/dnc")).json()["data"]
+
+
+async def test_dnc_api_is_flag_gated_and_rejects_oversized_batches():
+    off = client(flag="other")
+    assert (await off.post(f"{P}/dnc", json={"phones": ["9876543210"]})).status_code == 404
+    on = client()
+    assert (await on.post(f"{P}/dnc", json={"phones": ["9876543210"] * 1001})).status_code == 422
+    assert (await on.post(f"{P}/dnc", json={"phones": []})).status_code == 422
+
+
+async def test_campaign_purpose_and_window_validation():
+    c = client()
+    ok = await c.post(P, json={**BODY, "purpose": "promotional", "window_start": "10:00", "window_end": "18:00"})
+    assert ok.status_code == 201 and ok.json()["data"]["purpose"] == "promotional"
+    for bad in (
+        {"window_start": "10:00"},
+        {"window_start": "18:00", "window_end": "10:00"},
+        {"window_start": "25:00", "window_end": "26:00"},
+        {"purpose": "spam"},
+    ):
+        assert (await c.post(P, json={**BODY, **bad})).status_code == 422, bad

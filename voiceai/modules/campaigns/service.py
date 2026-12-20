@@ -8,7 +8,7 @@ from typing import Any
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
-from voiceai.modules.campaigns.core.ingest import parse_chunk
+from voiceai.modules.campaigns.core.ingest import normalize_phone, parse_chunk
 from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor, classify, verify_signature
 from voiceai.modules.campaigns.core.scheduler import estimate_eta
 from voiceai.modules.campaigns.errors import (
@@ -156,10 +156,12 @@ class CampaignsService:
         s.invalid += len(parsed.errors)
         s.errors = ((s.errors or []) + parsed.errors)[: C.MAX_ERROR_ROWS]
         total = sum((await self._repo.recipients.count_by_status(campaign.campaign_id)).values())
-        for phone, variables in parsed.rows:
+        for phone, variables, meta in parsed.rows:
             if total >= C.MAX_RECIPIENTS_PER_CAMPAIGN:
                 raise CampaignInvalidError("Campaign recipient limit reached")
-            if await self._repo.recipients.add(new_recipient(campaign, phone, variables, self._ids), self._clock.now()):
+            if await self._repo.recipients.add(
+                new_recipient(campaign, phone, variables, self._ids, meta), self._clock.now()
+            ):
                 s.accepted, total = s.accepted + 1, total + 1
             else:
                 s.duplicates += 1
@@ -197,3 +199,23 @@ class CampaignsService:
         if result == "deferred":
             raise CampaignUnavailableError(C.DEFERRED_MESSAGE)
         return {"result": result}
+
+    async def dnc_add(self, tenant_id: str, user_id: str | None, phones: list[str]) -> dict[str, int]:
+        """Add numbers to the tenant's do-not-call list; takes effect on the very next dial decision."""
+        self._gate(tenant_id)
+        valid = sorted({p for raw in phones if (p := normalize_phone(raw))})
+        if len(phones) > C.MAX_DNC_BATCH:
+            raise CampaignInvalidError(f"At most {C.MAX_DNC_BATCH} numbers per request")
+        added = await self._repo.dnc.add(tenant_id, valid, "manual", user_id)
+        return {"added": added, "already_listed": len(valid) - added, "invalid": len(phones) - len(valid)}
+
+    async def dnc_remove(self, tenant_id: str, phones: list[str]) -> dict[str, int]:
+        """Remove numbers from the tenant's list."""
+        self._gate(tenant_id)
+        valid = sorted({p for raw in phones if (p := normalize_phone(raw))})
+        return {"removed": await self._repo.dnc.remove(tenant_id, valid)}
+
+    async def dnc_list(self, tenant_id: str, after: str | None, limit: int) -> list[str]:
+        """One page of the tenant's list."""
+        self._gate(tenant_id)
+        return await self._repo.dnc.list_page(tenant_id, after, min(max(limit, 1), 500))

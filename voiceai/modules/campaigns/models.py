@@ -25,6 +25,9 @@ class Campaign(BaseFields):
     max_attempts: int = C.DEFAULT_MAX_ATTEMPTS
     retry_delay_seconds: int = C.DEFAULT_RETRY_DELAY_SECONDS
     retry_max_delay_seconds: int = C.DEFAULT_RETRY_MAX_DELAY_SECONDS
+    purpose: str = "service"
+    window_start: str | None = None
+    window_end: str | None = None
 
 
 class Recipient(BaseFields):
@@ -37,6 +40,11 @@ class Recipient(BaseFields):
     shard: int = 0
     status: C.RecipientStatus = C.RecipientStatus.PENDING
     attempt_count: int = 0
+    timezone: str | None = None
+    timezone_source: str = "unknown"
+    consent_source: str | None = None
+    consent_at: datetime | None = None
+    skip_reason: str | None = None
     queue_at: datetime | None = None
     lease_token: str | None = None
     lease_until: datetime | None = None

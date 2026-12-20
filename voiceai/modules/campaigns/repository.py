@@ -1,10 +1,10 @@
-"""Storage facade: the four stores the service needs, bundled so wiring swaps adapters in one place."""
+"""Storage facade: the five stores the service needs, bundled so wiring swaps adapters in one place."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from voiceai.modules.campaigns.ports import AttemptStore, CampaignStore, RecipientStore, UploadStore
+from voiceai.modules.campaigns.ports import AttemptStore, CampaignStore, DncStore, RecipientStore, UploadStore
 
 __all__ = ["CampaignsRepository"]
 
@@ -17,3 +17,4 @@ class CampaignsRepository:
     recipients: RecipientStore
     attempts: AttemptStore
     uploads: UploadStore
+    dnc: DncStore

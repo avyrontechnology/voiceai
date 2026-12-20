@@ -15,7 +15,7 @@ from voiceai.common.responses import error_response, success_response
 from voiceai.core.container import VoiceAIContainer
 from voiceai.modules.auth import SESSION_COOKIE, AuthService, Principal, ensure_permitted, request_principal
 from voiceai.modules.campaigns import constants as C
-from voiceai.modules.campaigns.schemas import CampaignCreate
+from voiceai.modules.campaigns.schemas import CampaignCreate, DncBody
 from voiceai.modules.campaigns.service import CampaignsService
 
 __all__ = ["router"]
@@ -55,6 +55,23 @@ async def list_campaigns(request: Request, auth: AuthServiceDep, service: Servic
     p = await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
     try:
         return success_response(await service.list_campaigns(p.tenant_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.get(C.DNC_PATH)
+@inject
+async def dnc_list(
+    request: Request,
+    auth: AuthServiceDep,
+    service: ServiceDep,
+    after: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> JSONResponse:
+    """One page of this tenant's do-not-call list (`platform:read`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
+    try:
+        return success_response(await service.dnc_list(p.tenant_id, after, limit))
     except AppError as exc:
         return error_response(exc)
 
@@ -131,6 +148,28 @@ async def list_recipients(
     p = await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
     try:
         return success_response(await service.list_recipients(campaign_id, p.tenant_id, status, after, limit))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.post(C.DNC_PATH)
+@inject
+async def dnc_add(body: DncBody, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:
+    """Add numbers to this tenant's do-not-call list (`platform:write`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response(await service.dnc_add(p.tenant_id, p.user_id, body.phones))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.post(C.DNC_PATH + "/remove")
+@inject
+async def dnc_remove(body: DncBody, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:
+    """Remove numbers from this tenant's do-not-call list (`platform:write`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response(await service.dnc_remove(p.tenant_id, body.phones))
     except AppError as exc:
         return error_response(exc)
 

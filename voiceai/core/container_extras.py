@@ -40,6 +40,7 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
     from voiceai.modules.campaigns.adapters.memory import (
         MemoryAttemptStore,
         MemoryCampaignStore,
+        MemoryDncStore,
         MemoryRecipientStore,
         MemoryUploadStore,
     )
@@ -52,13 +53,18 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
     if environment.db_backend == "memory":
         if _CAMPAIGN_MEMORY is None:
             _CAMPAIGN_MEMORY = CampaignsRepository(
-                MemoryCampaignStore(), MemoryRecipientStore(), MemoryAttemptStore(), MemoryUploadStore()
+                MemoryCampaignStore(),
+                MemoryRecipientStore(),
+                MemoryAttemptStore(),
+                MemoryUploadStore(),
+                MemoryDncStore(),
             )
         repo = _CAMPAIGN_MEMORY
     elif environment.db_backend == "mongo":
         from voiceai.modules.campaigns.adapters.mongo import (
             MongoAttemptStore,
             MongoCampaignStore,
+            MongoDncStore,
             MongoIndexes,
             MongoRecipientStore,
             MongoUploadStore,
@@ -70,10 +76,11 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
             MongoRecipientStore(db_client, ix),
             MongoAttemptStore(db_client, ix),
             MongoUploadStore(db_client, ix),
+            MongoDncStore(db_client, ix),
         )
     else:
         gone: Any = UnavailableStore()
-        repo = CampaignsRepository(gone, gone, gone, gone)
+        repo = CampaignsRepository(gone, gone, gone, gone, gone)
     clock = SystemClock()
     secrets = tuple(x.strip() for x in environment.campaign_outcome_secrets.split(",") if x.strip())
     outcomes = OutcomeProcessor(repo.attempts, repo.recipients, repo.campaigns, build_wallet_billing(), clock)

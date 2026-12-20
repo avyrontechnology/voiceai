@@ -86,10 +86,10 @@ async def run_rung(
     for piece in csv_chunks(n, C.INGEST_CHUNK_ROWS):
         parsed = parse_chunk(carry + piece, header, line, final=False)
         carry, header, line = parsed.carry, parsed.header, parsed.next_line
-        for phone, variables in parsed.rows:
+        for phone, variables, _meta in parsed.rows:
             accepted += await recipients.add(new_recipient(campaign, phone, variables, ids), clock.now())
     parsed = parse_chunk(carry, header, line, final=True)
-    for phone, variables in parsed.rows:
+    for phone, variables, _meta in parsed.rows:
         accepted += await recipients.add(new_recipient(campaign, phone, variables, ids), clock.now())
     ingest_s = time.perf_counter() - started
 

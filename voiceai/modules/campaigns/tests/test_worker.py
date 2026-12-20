@@ -7,6 +7,7 @@ import pytest
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.adapters.memory import AllowAll
 from voiceai.modules.campaigns.tests.world import SHARDS, World
+from voiceai.modules.campaigns.ports import Decision
 from voiceai.modules.campaigns.worker import dialer as D
 from voiceai.modules.campaigns.worker.claimer import Claimer
 from voiceai.modules.campaigns.worker.reaper import reap
@@ -170,8 +171,8 @@ async def test_lost_lease_is_not_dialed():
 
 async def test_skipped_when_policy_denies():
     class Deny(AllowAll):
-        async def allows(self, *a, **k):
-            return False
+        async def evaluate(self, *a, **k):
+            return Decision("skip", reason="test")
 
     w = World(recipients=3)
     await w.seed()

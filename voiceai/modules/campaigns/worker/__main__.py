@@ -16,6 +16,7 @@ from voiceai.modules.campaigns.adapters.memory import AllowAll, FakeTrunk
 from voiceai.modules.campaigns.adapters.mongo import (
     MongoAttemptStore,
     MongoCampaignStore,
+    MongoDncStore,
     MongoIndexes,
     MongoRecipientStore,
 )
@@ -24,7 +25,8 @@ from voiceai.modules.campaigns.adapters.system import SystemClock, UuidIds
 from voiceai.modules.campaigns.adapters.talko_dial import build_talko_provider
 from voiceai.modules.campaigns.adapters.wallet_billing import build_wallet_billing
 from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor
-from voiceai.modules.campaigns.ports import DialProvider
+from voiceai.modules.campaigns.core.policy import PackPolicy, load_pack
+from voiceai.modules.campaigns.ports import CompliancePolicy, DialProvider
 from voiceai.modules.campaigns.worker.dialer import Dialer
 from voiceai.modules.campaigns.worker.loop import WorkerLoop
 
@@ -49,9 +51,12 @@ async def main() -> None:
         MongoAttemptStore(db, indexes),
     )
     clock, ids, stub = SystemClock(), UuidIds(), AllowAll()
+    policy: CompliancePolicy = (
+        stub if env.campaign_dial_provider == "fake" else PackPolicy(load_pack(), MongoDncStore(db, indexes))
+    )
     trunk: DialProvider = FakeTrunk() if env.campaign_dial_provider == "fake" else build_talko_provider(env)
     billing: Any = stub if env.campaign_dial_provider == "fake" else build_wallet_billing()
-    dialer = Dialer(campaigns, recipients, attempts, trunk, stub, billing, clock, ids)
+    dialer = Dialer(campaigns, recipients, attempts, trunk, billing, policy, clock, ids)
     loop = WorkerLoop(
         f"worker-{uuid.uuid4().hex[:8]}",
         campaigns,

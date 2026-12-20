@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from voiceai.modules.campaigns import constants as C
 
-__all__ = ["CampaignCreate", "CampaignView", "ChunkResult", "RecipientView", "UploadComplete", "UploadView"]
+__all__ = ["CampaignCreate", "CampaignView", "ChunkResult", "DncBody", "RecipientView", "UploadComplete", "UploadView"]
 
 
 class CampaignCreate(BaseModel):
@@ -28,6 +29,18 @@ class CampaignCreate(BaseModel):
     retry_max_delay_seconds: int = Field(
         default=C.DEFAULT_RETRY_MAX_DELAY_SECONDS, ge=C.MIN_RETRY_DELAY_SECONDS, le=C.DEFAULT_RETRY_MAX_DELAY_SECONDS
     )
+    purpose: Literal["promotional", "transactional", "service"] = "service"
+    window_start: str | None = Field(default=None, pattern=C.HHMM_PATTERN)
+    window_end: str | None = Field(default=None, pattern=C.HHMM_PATTERN)
+
+    @model_validator(mode="after")
+    def _window_is_a_forward_pair(self) -> CampaignCreate:
+        """Both or neither; start strictly before end (narrowing only, never midnight-crossing)."""
+        if (self.window_start is None) != (self.window_end is None):
+            raise ValueError("window_start and window_end go together")
+        if self.window_start and self.window_end and self.window_start >= self.window_end:
+            raise ValueError("window_start must be before window_end")
+        return self
 
 
 class CampaignView(BaseModel):
@@ -45,6 +58,9 @@ class CampaignView(BaseModel):
     max_attempts: int
     retry_delay_seconds: int
     retry_max_delay_seconds: int
+    purpose: str
+    window_start: str | None
+    window_end: str | None
     created_at: datetime
     counts: dict[str, int] = Field(default_factory=dict)
     eta: dict[str, float] | None = None
@@ -59,6 +75,9 @@ class RecipientView(BaseModel):
     phone_e164: str
     status: C.RecipientStatus
     attempt_count: int
+    timezone: str | None = None
+    timezone_source: str = "unknown"
+    skip_reason: str | None = None
 
 
 class UploadView(BaseModel):
@@ -82,3 +101,11 @@ class UploadComplete(ChunkResult):
     """Final counts and the capped list of bad rows."""
 
     errors: list[tuple[int, str]] = Field(default_factory=list)
+
+
+class DncBody(BaseModel):
+    """A batch of phone numbers (any common format; normalized to E.164)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phones: list[str] = Field(min_length=1, max_length=C.MAX_DNC_BATCH)

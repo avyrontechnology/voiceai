@@ -52,6 +52,9 @@ class MongoIndexes:
             partialFilterExpression={"billing_state": C.BillingState.PENDING.value},
         )
         await self._db[Collections.CAMPAIGN_COUNTERS.value].create_index([("campaign_id", ASCENDING)])
+        await self._db[Collections.DNC_ENTRIES.value].create_index(
+            [("tenant_id", ASCENDING), ("phone_e164", ASCENDING)], unique=True
+        )
         await self._db[Collections.CAMPAIGNS.value].create_index([("tenant_id", ASCENDING), ("status", ASCENDING)])
         _ENSURED.add(id(self._db))
         self._done = True
@@ -359,3 +362,44 @@ class MongoUploadStore:
         document[ID] = document.pop("upload_id")
         document["upload_id"] = session.upload_id
         await self._c.replace_one({ID: session.upload_id}, {k: v for k, v in document.items()}, upsert=True)
+
+
+class MongoDncStore:
+    """`dnc_entries`: unique (tenant, phone); every query is tenant-scoped."""
+
+    def __init__(self, db: Any, indexes: MongoIndexes) -> None:
+        self._c = db[Collections.DNC_ENTRIES.value]
+        self._ix = indexes
+
+    async def add(self, tenant_id: str, phones: list[str], source: str, created_by: str | None) -> int:
+        """Upsert each phone; returns how many were new."""
+        await self._ix.ensure()
+        fresh = 0
+        for phone in phones:
+            result = await self._c.update_one(
+                {"tenant_id": tenant_id, "phone_e164": phone},
+                {"$setOnInsert": {"source": source, "created_by": created_by}},
+                upsert=True,
+            )
+            fresh += 1 if result.upserted_id is not None else 0
+        return fresh
+
+    async def remove(self, tenant_id: str, phones: list[str]) -> int:
+        """Delete; returns how many existed."""
+        await self._ix.ensure()
+        result = await self._c.delete_many({"tenant_id": tenant_id, "phone_e164": {"$in": phones}})
+        return int(result.deleted_count)
+
+    async def contains(self, tenant_id: str, phone: str) -> bool:
+        """Blocked for this tenant?"""
+        await self._ix.ensure()
+        return await self._c.find_one({"tenant_id": tenant_id, "phone_e164": phone}, {"_id": 1}) is not None
+
+    async def list_page(self, tenant_id: str, after: str | None, limit: int) -> list[str]:
+        """Phones after the cursor, ascending."""
+        await self._ix.ensure()
+        query: dict[str, Any] = {"tenant_id": tenant_id}
+        if after:
+            query["phone_e164"] = {"$gt": after}
+        cursor = self._c.find(query, {"phone_e164": 1}).sort("phone_e164", ASCENDING).limit(limit)
+        return [d["phone_e164"] async for d in cursor]

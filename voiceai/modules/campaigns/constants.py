@@ -122,3 +122,16 @@ MAX_ATTEMPTS_LIMIT = 10
 MIN_RETRY_DELAY_SECONDS = 60
 #: Definite trunk refusals worth another try; auth/invalid/forbidden are never retried.
 RETRYABLE_REJECTIONS = frozenset({"busy", "busy_rejected", "trunk_unavailable"})
+
+DEFAULT_POLICY_PACK = "IN-2026-12"
+PURPOSE_PROMOTIONAL = "promotional"
+PURPOSES = ("promotional", "transactional", "service")
+SKIP_DNC = "dnc"
+SKIP_CONSENT = "consent"
+SKIP_UNSUPPORTED_COUNTRY = "unsupported_country"
+SKIP_NO_WINDOW = "no_calling_window"
+DNC_PATH = "/campaigns/dnc"
+MAX_DNC_BATCH = 1000
+COMPLIANCE_COLUMNS = ("timezone", "consent_source", "consent_at")
+HHMM_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"
+SKIP_NO_TENANT = "no_tenant"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from voiceai.modules.campaigns.constants import AttemptState, BillingState, CampaignStatus, RecipientStatus
 from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
@@ -195,11 +195,36 @@ class OutcomeSource(Protocol):
         """The final outcome, or None when the carrier cannot tell yet."""
 
 
-class CompliancePolicy(Protocol):
-    """Dial-time gate (real in Phase 4; allow-all stub until then)."""
+@dataclass(frozen=True)
+class Decision:
+    """Dial-time verdict. `defer` re-queues the recipient at `until`; `dnc`/`skip` finish it with `reason`."""
 
-    async def allows(self, campaign: Campaign, recipient: Recipient, now: datetime) -> bool:
-        """Allows."""
+    kind: Literal["allow", "defer", "dnc", "skip"]
+    until: datetime | None = None
+    reason: str | None = None
+
+
+class DncStore(Protocol):
+    """Per-tenant do-not-call list. Numbers are E.164; a tenant never sees another tenant's entries."""
+
+    async def add(self, tenant_id: str, phones: list[str], source: str, created_by: str | None) -> int:
+        """Add; returns how many were new."""
+
+    async def remove(self, tenant_id: str, phones: list[str]) -> int:
+        """Remove; returns how many existed."""
+
+    async def contains(self, tenant_id: str, phone: str) -> bool:
+        """Is this number blocked for the tenant."""
+
+    async def list_page(self, tenant_id: str, after: str | None, limit: int) -> list[str]:
+        """Phones after the cursor, ascending."""
+
+
+class CompliancePolicy(Protocol):
+    """Dial-time gate (DNC, consent, calling window); re-evaluated right before every trunk call."""
+
+    async def evaluate(self, campaign: Campaign, recipient: Recipient, now: datetime) -> Decision:
+        """Decide."""
 
 
 @dataclass
