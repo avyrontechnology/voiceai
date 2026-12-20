@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x17partner_telephony.proto\x12\x11partner_telephony\"\x95\x01\n\x10PlaceCallRequest\x12\x15\n\rtalko_api_key\x18\x01 \x01(\t\x12\x11\n\tto_number\x18\x02 \x01(\t\x12\x15\n\rdedicated_did\x18\x03 \x01(\t\x12\x18\n\x10voiceai_agent_id\x18\x04 \x01(\t\x12\x17\n\npartner_id\x18\x05 \x01(\tH\x00\x88\x01\x01\x42\r\n\x0b_partner_id\"5\n\x11PlaceCallResponse\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\"7\n\x0fListDidsRequest\x12\x15\n\rtalko_api_key\x18\x01 \x01(\t\x12\r\n\x05limit\x18\x02 \x01(\x05\"A\n\x07\x44idItem\x12\x12\n\ndid_number\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\x12\x12\n\npartner_id\x18\x03 \x01(\t\"M\n\x10ListDidsResponse\x12\x0f\n\x07message\x18\x01 \x01(\t\x12(\n\x04\x64ids\x18\x02 \x03(\x0b\x32\x1a.partner_telephony.DidItem\",\n\x16ListAiAgentDidsRequest\x12\x12\n\npartner_id\x18\x01 \x01(\t\"T\n\x17ListAiAgentDidsResponse\x12\x0f\n\x07message\x18\x01 \x01(\t\x12(\n\x04\x64ids\x18\x02 \x03(\x0b\x32\x1a.partner_telephony.DidItem2\xb0\x02\n\x17PartnerTelephonyService\x12V\n\tPlaceCall\x12#.partner_telephony.PlaceCallRequest\x1a$.partner_telephony.PlaceCallResponse\x12S\n\x08ListDids\x12\".partner_telephony.ListDidsRequest\x1a#.partner_telephony.ListDidsResponse\x12h\n\x0fListAiAgentDids\x12).partner_telephony.ListAiAgentDidsRequest\x1a*.partner_telephony.ListAiAgentDidsResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x17partner_telephony.proto\x12\x11partner_telephony\"\xc1\x01\n\x10PlaceCallRequest\x12\x15\n\rtalko_api_key\x18\x01 \x01(\t\x12\x11\n\tto_number\x18\x02 \x01(\t\x12\x15\n\rdedicated_did\x18\x03 \x01(\t\x12\x18\n\x10voiceai_agent_id\x18\x04 \x01(\t\x12\x17\n\npartner_id\x18\x05 \x01(\tH\x00\x88\x01\x01\x12\x19\n\x0c\x65xternal_ref\x18\x06 \x01(\tH\x01\x88\x01\x01\x42\r\n\x0b_partner_idB\x0f\n\r_external_ref\"5\n\x11PlaceCallResponse\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\"7\n\x0fListDidsRequest\x12\x15\n\rtalko_api_key\x18\x01 \x01(\t\x12\r\n\x05limit\x18\x02 \x01(\x05\"A\n\x07\x44idItem\x12\x12\n\ndid_number\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\x12\x12\n\npartner_id\x18\x03 \x01(\t\"M\n\x10ListDidsResponse\x12\x0f\n\x07message\x18\x01 \x01(\t\x12(\n\x04\x64ids\x18\x02 \x03(\x0b\x32\x1a.partner_telephony.DidItem\",\n\x16ListAiAgentDidsRequest\x12\x12\n\npartner_id\x18\x01 \x01(\t\"T\n\x17ListAiAgentDidsResponse\x12\x0f\n\x07message\x18\x01 \x01(\t\x12(\n\x04\x64ids\x18\x02 \x03(\x0b\x32\x1a.partner_telephony.DidItem2\xb0\x02\n\x17PartnerTelephonyService\x12V\n\tPlaceCall\x12#.partner_telephony.PlaceCallRequest\x1a$.partner_telephony.PlaceCallResponse\x12S\n\x08ListDids\x12\".partner_telephony.ListDidsRequest\x1a#.partner_telephony.ListDidsResponse\x12h\n\x0fListAiAgentDids\x12).partner_telephony.ListAiAgentDidsRequest\x1a*.partner_telephony.ListAiAgentDidsResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,19 +32,19 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'partner_telephony_pb2', _gl
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_PLACECALLREQUEST']._serialized_start=47
-  _globals['_PLACECALLREQUEST']._serialized_end=196
-  _globals['_PLACECALLRESPONSE']._serialized_start=198
-  _globals['_PLACECALLRESPONSE']._serialized_end=251
-  _globals['_LISTDIDSREQUEST']._serialized_start=253
-  _globals['_LISTDIDSREQUEST']._serialized_end=308
-  _globals['_DIDITEM']._serialized_start=310
-  _globals['_DIDITEM']._serialized_end=375
-  _globals['_LISTDIDSRESPONSE']._serialized_start=377
-  _globals['_LISTDIDSRESPONSE']._serialized_end=454
-  _globals['_LISTAIAGENTDIDSREQUEST']._serialized_start=456
-  _globals['_LISTAIAGENTDIDSREQUEST']._serialized_end=500
-  _globals['_LISTAIAGENTDIDSRESPONSE']._serialized_start=502
-  _globals['_LISTAIAGENTDIDSRESPONSE']._serialized_end=586
-  _globals['_PARTNERTELEPHONYSERVICE']._serialized_start=589
-  _globals['_PARTNERTELEPHONYSERVICE']._serialized_end=893
+  _globals['_PLACECALLREQUEST']._serialized_end=240
+  _globals['_PLACECALLRESPONSE']._serialized_start=242
+  _globals['_PLACECALLRESPONSE']._serialized_end=295
+  _globals['_LISTDIDSREQUEST']._serialized_start=297
+  _globals['_LISTDIDSREQUEST']._serialized_end=352
+  _globals['_DIDITEM']._serialized_start=354
+  _globals['_DIDITEM']._serialized_end=419
+  _globals['_LISTDIDSRESPONSE']._serialized_start=421
+  _globals['_LISTDIDSRESPONSE']._serialized_end=498
+  _globals['_LISTAIAGENTDIDSREQUEST']._serialized_start=500
+  _globals['_LISTAIAGENTDIDSREQUEST']._serialized_end=544
+  _globals['_LISTAIAGENTDIDSRESPONSE']._serialized_start=546
+  _globals['_LISTAIAGENTDIDSRESPONSE']._serialized_end=630
+  _globals['_PARTNERTELEPHONYSERVICE']._serialized_start=633
+  _globals['_PARTNERTELEPHONYSERVICE']._serialized_end=937
 # @@protoc_insertion_point(module_scope)

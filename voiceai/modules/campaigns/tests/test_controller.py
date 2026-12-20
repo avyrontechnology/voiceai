@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dependency_injector import providers
+from typing import Any
+
 from httpx import ASGITransport, AsyncClient
 
 from voiceai.core.app_factory import create_app
@@ -10,20 +12,43 @@ from voiceai.core.container import build_container
 from voiceai.core.environment import Environment
 from voiceai.modules import campaigns as campaigns_module
 from voiceai.modules.auth import Principal
+from voiceai.modules.campaigns.service import CampaignsService
 from voiceai.modules.lead_lists.tests.test_controller import _Auth
+
+
+class StaticPartners:
+    """Every tenant maps to partner `p-<tenant>`, unless listed in `missing`."""
+
+    def __init__(self, missing: frozenset[str] = frozenset()) -> None:
+        self.missing = missing
+
+    async def partner_for_tenant(self, tenant_id: str) -> str | None:
+        return None if tenant_id in self.missing else f"p-{tenant_id}"
+
+
+def _service(env: Environment, partners: Any) -> CampaignsService:
+    from voiceai.core.container_extras import build_campaigns_service
+
+    real = build_campaigns_service(env, None, None)
+    return CampaignsService(real._repo, real._clock, real._ids, env.campaigns_v2_tenants, partners)
+
 
 P = "/api/v1/campaigns"
 CSV = "phone,name\n9876543210,Asha\nbad,Raj\n9876543210,Dup\n+14155550123,=Evil\n"
 BODY = {"name": "Diwali", "agent_id": "agent-1"}
 
 
-def client(tenant: str = "acme", role: str | None = "owner", flag: str = "acme,beta") -> AsyncClient:
+def client(
+    tenant: str = "acme", role: str | None = "owner", flag: str = "acme,beta", partners: Any = None
+) -> AsyncClient:
     env = Environment(campaigns_v2_tenants=flag)
+    partners = partners or StaticPartners()
     container = build_container(env)
     principal = (
         None if role is None else Principal(user_id="u1", email="u@x.io", org_id=tenant, tenant_id=tenant, role=role)
     )
     container.auth_service.override(providers.Object(_Auth(principal)))
+    container.campaigns_service.override(providers.Factory(_service, env, partners))
     app = create_app(env=env, container=container, modules=[campaigns_module.MODULE])
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://campaigns.test")
 
@@ -155,3 +180,14 @@ async def test_bad_csv_reports_missing_phone_column():
     cid = await make(c)
     done = await upload(c, cid, "name,city\nA,B\n")
     assert done["accepted"] == 0 and done["errors"][0][1] == "missing phone column"
+
+
+async def test_campaign_carries_the_tenants_partner_and_unlinked_tenants_are_refused():
+    c = client()
+    cid = await make(c)
+    from voiceai.core.container_extras import _CAMPAIGN_MEMORY
+
+    assert (await _CAMPAIGN_MEMORY.campaigns.get(cid)).partner_id == "p-acme"
+    unlinked = client(partners=StaticPartners(missing=frozenset({"acme"})))
+    r = await unlinked.post(P, json=BODY)
+    assert r.status_code == 400 and "partner" in r.text

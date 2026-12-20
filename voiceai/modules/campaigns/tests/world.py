@@ -26,7 +26,9 @@ class World:
         self.campaigns, self.recipients = MemoryCampaignStore(), MemoryRecipientStore()
         self.attempts, self.leases = MemoryAttemptStore(), MemoryLeaseStore(self.clock)
         self.ids = SequentialIds("a")
-        self.campaigns.rows["c1"] = Campaign(campaign_id="c1", status=status, shards=SHARDS, tenant_id="t1")
+        self.campaigns.rows["c1"] = Campaign(
+            campaign_id="c1", status=status, shards=SHARDS, tenant_id="t1", partner_id="p-1"
+        )
         self.n = recipients
 
     async def seed(self) -> None:

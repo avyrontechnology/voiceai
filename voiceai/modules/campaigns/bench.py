@@ -71,7 +71,12 @@ async def run_rung(
     campaigns, recipients, attempts = await build_stores(mongo_url)
     leases = MemoryLeaseStore(clock)
     campaign = Campaign(
-        campaign_id="bench", tenant_id="t", status=C.CampaignStatus.RUNNING, shards=shards, max_concurrency=batch
+        campaign_id="bench",
+        tenant_id="t",
+        partner_id="p-1",
+        status=C.CampaignStatus.RUNNING,
+        shards=shards,
+        max_concurrency=batch,
     )
     await campaigns.insert(campaign)
 

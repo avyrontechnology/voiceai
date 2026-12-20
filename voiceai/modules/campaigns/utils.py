@@ -8,7 +8,9 @@ from voiceai.modules.campaigns.ports import IdGenerator
 from voiceai.modules.campaigns.schemas import CampaignCreate
 
 
-def new_campaign(body: CampaignCreate, tenant_id: str, user_id: str | None, ids: IdGenerator) -> Campaign:
+def new_campaign(
+    body: CampaignCreate, tenant_id: str, user_id: str | None, ids: IdGenerator, partner_id: str
+) -> Campaign:
     """Build a draft campaign row."""
     campaign_id = ids.new_id()
     return Campaign(
@@ -16,6 +18,7 @@ def new_campaign(body: CampaignCreate, tenant_id: str, user_id: str | None, ids:
         campaign_id=campaign_id,
         tenant_id=tenant_id,
         created_by=user_id,
+        partner_id=partner_id,
         **body.model_dump(),
     )
 

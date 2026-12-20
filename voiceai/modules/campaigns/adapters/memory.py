@@ -281,7 +281,9 @@ class FakeTrunk:
         self.reject: set[str] = set()
         self.explode: set[str] = set()
 
-    async def place_call(self, *, to_e164: str, from_did: str | None, external_ref: str, agent_id: str) -> DialResult:
+    async def place_call(
+        self, *, to_e164: str, from_did: str | None, external_ref: str, agent_id: str, partner_id: str
+    ) -> DialResult:
         """Place call."""
         self.calls.append(external_ref)
         if to_e164 in self.explode:

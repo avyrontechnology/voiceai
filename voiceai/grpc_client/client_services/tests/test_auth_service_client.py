@@ -36,9 +36,7 @@ class FakeAuthService(AuthServiceServicer):
             # Matches console-core's real behavior: a bad/expired token is a
             # normal response with is_active=False, never a gRPC error.
             return auth_pb2.ValidateTokenResponse(is_active=False)
-        return auth_pb2.ValidateTokenResponse(
-            is_active=True, user_id="u-1", session_id="sess-1", partner_id="p-1"
-        )
+        return auth_pb2.ValidateTokenResponse(is_active=True, user_id="u-1", session_id="sess-1", partner_id="p-1")
 
     async def ListPartners(self, request, context):
         partners = [
@@ -77,8 +75,6 @@ async def auth_client():
     yield client
     await client.close_channel()
     await server.stop(grace=0)
-
-
 
 
 class TestValidateToken:

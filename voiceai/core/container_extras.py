@@ -29,7 +29,7 @@ def build_lead_lists_service(db_client: Any) -> Any:
 _CAMPAIGN_MEMORY: Any = None
 
 
-def build_campaigns_service(environment: Any, db_client: Any) -> Any:
+def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -> Any:
     """Build the campaigns service (spec 0084).
 
     Memory backend: one process-wide in-memory repository (dev/tests). Mongo backend: durable stores.
@@ -42,6 +42,7 @@ def build_campaigns_service(environment: Any, db_client: Any) -> Any:
         MemoryRecipientStore,
         MemoryUploadStore,
     )
+    from voiceai.modules.campaigns.adapters.auth_partner import AuthStorePartnerResolver
     from voiceai.modules.campaigns.adapters.system import SystemClock, UnavailableStore, UuidIds
     from voiceai.modules.campaigns.repository import CampaignsRepository
     from voiceai.modules.campaigns.service import CampaignsService
@@ -71,7 +72,9 @@ def build_campaigns_service(environment: Any, db_client: Any) -> Any:
     else:
         gone: Any = UnavailableStore()
         repo = CampaignsRepository(gone, gone, gone, gone)
-    return CampaignsService(repo, SystemClock(), UuidIds(), environment.campaigns_v2_tenants)
+    return CampaignsService(
+        repo, SystemClock(), UuidIds(), environment.campaigns_v2_tenants, AuthStorePartnerResolver(auth_store)
+    )
 
 
 def build_widget_service(db_client: Any, definitions: Any) -> Any:

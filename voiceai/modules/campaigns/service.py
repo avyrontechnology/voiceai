@@ -13,7 +13,7 @@ from voiceai.modules.campaigns.errors import CampaignConflictError, CampaignInva
 from voiceai.modules.campaigns.exceptions import ensure_campaign_found
 from voiceai.modules.campaigns.helpers import wire_campaign, wire_recipient
 from voiceai.modules.campaigns.models import Campaign
-from voiceai.modules.campaigns.ports import Clock, IdGenerator, UploadSession
+from voiceai.modules.campaigns.ports import Clock, IdGenerator, PartnerResolver, UploadSession
 from voiceai.modules.campaigns.repository import CampaignsRepository
 from voiceai.modules.campaigns.schemas import CampaignCreate, ChunkResult, UploadComplete, UploadView
 from voiceai.modules.campaigns.static_methods import action_target, split_complete_utf8, tenant_allowed
@@ -28,8 +28,16 @@ AVG_ATTEMPT_SECONDS = 40.0
 class CampaignsService:
     """Business rules for campaigns. The flag gate fails closed with the same 404 as an unknown id."""
 
-    def __init__(self, repo: CampaignsRepository, clock: Clock, ids: IdGenerator, enabled_tenants: str) -> None:
+    def __init__(
+        self,
+        repo: CampaignsRepository,
+        clock: Clock,
+        ids: IdGenerator,
+        enabled_tenants: str,
+        partners: PartnerResolver,
+    ) -> None:
         self._repo, self._clock, self._ids, self._enabled = repo, clock, ids, enabled_tenants
+        self._partners = partners
 
     def _gate(self, tenant_id: str) -> None:
         if not tenant_allowed(self._enabled, tenant_id):
@@ -48,7 +56,10 @@ class CampaignsService:
     async def create(self, body: CampaignCreate, tenant_id: str, user_id: str | None) -> dict[str, Any]:
         """Create a draft campaign."""
         self._gate(tenant_id)
-        campaign = new_campaign(body, tenant_id, user_id, self._ids)
+        partner_id = await self._partners.partner_for_tenant(tenant_id)
+        if not partner_id:
+            raise CampaignInvalidError(C.NO_PARTNER_MESSAGE)
+        campaign = new_campaign(body, tenant_id, user_id, self._ids, partner_id)
         await self._repo.campaigns.insert(campaign)
         logger.info("campaign created", extra={"campaign_id": campaign.campaign_id})
         return await self._view(campaign)

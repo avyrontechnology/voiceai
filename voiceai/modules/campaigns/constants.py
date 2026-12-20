@@ -56,8 +56,19 @@ class AttemptState(str, Enum):
 
     RESERVED = "reserved"
     ACCEPTED = "accepted"
+    ANSWERED = "answered"
+    MISSED = "missed"
     FAILED = "failed"
     UNKNOWN = "unknown"
+
+
+class BillingState(str, Enum):
+    """Money state of an attempt. Only answered calls with talk time are ever `pending`."""
+
+    NOT_APPLICABLE = "not_applicable"
+    PENDING = "pending"
+    CHARGED = "charged"
+    FAILED = "failed"
 
 
 CAMPAIGNS_TAG = "campaigns"
@@ -85,3 +96,6 @@ DISABLED_MESSAGE = "Not found"
 UNAVAILABLE_MESSAGE = "Campaign storage is not available on this deployment yet"
 
 RECONCILE_EVERY_TICKS = 300
+
+EXTERNAL_REF_MAX = 64
+NO_PARTNER_MESSAGE = "This account is not linked to a partner, so campaigns cannot be billed"

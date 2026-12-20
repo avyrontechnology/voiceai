@@ -1391,7 +1391,7 @@ class VoiceAIContainer(containers.DeclarativeContainer):
         _build_chat_service, db_client, agent_definitions, tools_service, tool_executor, orchestration_service, environment
     )
     lead_lists_service = providers.Factory(build_lead_lists_service, db_client)
-    campaigns_service = providers.Factory(build_campaigns_service, environment, db_client)
+    campaigns_service = providers.Factory(build_campaigns_service, environment, db_client, auth_store)
     widget_service = providers.Factory(build_widget_service, db_client, agent_definitions)
 
     # Voice Module

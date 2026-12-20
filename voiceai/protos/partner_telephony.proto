@@ -21,6 +21,9 @@ message PlaceCallRequest {
     string dedicated_did = 3;     // Caller ID / dedicated DID.
     string voiceai_agent_id = 4;  // Stashed into context_data for the AI bridge.
     optional string partner_id = 5; // Override; otherwise resolved from talko_api_key.
+    // Caller's opaque correlation id (<= 64 chars, [A-Za-z0-9_-]). Persisted on the CDR and echoed in the
+    // signed call.completed webhook so the caller can match outcomes to its own attempt. Optional.
+    optional string external_ref = 6;
 }
 
 message PlaceCallResponse {

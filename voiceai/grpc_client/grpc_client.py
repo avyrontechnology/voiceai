@@ -79,9 +79,7 @@ class TalkoGRPCClient:
                     last_exc = exc
                     logger.error(f"gRPC error in {func.__name__}: {exc}")
                     if attempt < TalkoGRPCClient.MAX_RETRIES - 1:
-                        logger.info(
-                            f"Retrying {func.__name__} (attempt {attempt + 2}/{TalkoGRPCClient.MAX_RETRIES})"
-                        )
+                        logger.info(f"Retrying {func.__name__} (attempt {attempt + 2}/{TalkoGRPCClient.MAX_RETRIES})")
                         await asyncio.sleep(TalkoGRPCClient.RETRY_DELAY)
                     else:
                         logger.error(f"Failed to execute {func.__name__} after {TalkoGRPCClient.MAX_RETRIES} attempts")

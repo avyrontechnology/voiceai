@@ -267,10 +267,7 @@ class TalkoAuthServiceClient(TalkoGRPCClient):
         request = auth_pb2.ListPartnersRequest(**kwargs)
         try:
             response = await self.stub.ListPartners(request)
-            return [
-                {"partner_id": p.partner_id, "name": p.name, "is_active": p.is_active}
-                for p in response.partners
-            ]
+            return [{"partner_id": p.partner_id, "name": p.name, "is_active": p.is_active} for p in response.partners]
         except AioRpcError as exc:
             logger.error(f"Error during ListPartners call: {exc}")
             return []

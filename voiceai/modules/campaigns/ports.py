@@ -187,3 +187,10 @@ class UploadStore(Protocol):
 
     async def save(self, session: UploadSession) -> None:
         """Save."""
+
+
+class PartnerResolver(Protocol):
+    """Maps a voiceai tenant to its console partner id (tenant slug == partner id, spec 0083)."""
+
+    async def partner_for_tenant(self, tenant_id: str) -> str | None:
+        """Partner id for the tenant, or None when it is not a partner tenant."""

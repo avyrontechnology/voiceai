@@ -77,17 +77,26 @@ class Dialer:
         ):
             return "lost"
         await self.fault(STEP_DIALING)
+        from_did = (
+            campaign.from_numbers[recipient.shard % len(campaign.from_numbers)] if campaign.from_numbers else None
+        )
         attempt = Attempt(
             attempt_id=self.ids.new_id(),
             recipient_id=recipient.recipient_id,
             campaign_id=recipient.campaign_id,
             started_at=now,
+            partner_id=campaign.partner_id,
+            from_did=from_did,
         )
         await self.attempts.insert(attempt)
         await self.fault(STEP_RESERVED)
         try:
             result = await self.trunk.place_call(
-                to_e164=recipient.phone_e164, from_did=None, external_ref=attempt.attempt_id, agent_id=campaign.agent_id
+                to_e164=recipient.phone_e164,
+                from_did=from_did,
+                external_ref=attempt.attempt_id,
+                agent_id=campaign.agent_id,
+                partner_id=campaign.partner_id,
             )
         except Exception:  # why: any error after the call may have left means the carrier might have dialed
             await self._finish(attempt, recipient, C.AttemptState.UNKNOWN, C.RecipientStatus.AWAITING_OUTCOME, token)

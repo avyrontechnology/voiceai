@@ -16,6 +16,7 @@ class Campaign(BaseFields):
     campaign_id: str
     name: str = ""
     agent_id: str = ""
+    partner_id: str = ""
     status: C.CampaignStatus = C.CampaignStatus.DRAFT
     version: int = 0
     shards: int = C.DEFAULT_SHARDS
@@ -50,3 +51,9 @@ class Attempt(BaseFields):
     from_did: str | None = None
     reason: str | None = None
     started_at: datetime | None = None
+    partner_id: str = ""
+    billing_state: C.BillingState = C.BillingState.NOT_APPLICABLE
+    talk_seconds: int = 0
+    charge_txn_id: str | None = None
+    outcome_at: datetime | None = None
+    outcome_event_id: str | None = None
