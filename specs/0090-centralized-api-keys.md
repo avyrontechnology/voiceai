@@ -20,6 +20,12 @@ validating its own keys locally with a view-only mirror in the registry, and rem
 | talko | `tkp_live_<urlsafe32>`, collection per `partner_auth` | SHA-256 hash + display prefix | local, `TalkoPartnerApiKeyService.validate_and_get_partner`; legacy keys fall through to console-core gRPC with Redis cache `api_key:{key}` | 120 req / 60 s / partner, fails open |
 | voiceai | scoped Bearer key (`platform/auth.py::_principal_from_api_key`) | hash (`key_hash`), prefix, `expires_at`, `scopes` | local store lookup by hash | n/a |
 
+Correction (2026-12-21, after reading console-core): create / list / revoke endpoints with
+per-key scopes, description and expiry **already exist** (`/api_keys`, permission-gated), so phase 1
+is hash columns, audiences, events and the `ck_` format, not a new API. Also found: the gRPC
+`ValidateApiKey` response returns the raw key, and it used to log the whole rejected key (fixed in
+console-core `feat/api-key-hash-columns`).
+
 Related: login is already central (`TALKO_CENTRAL_LOGIN=true`); keys were not moved with it.
 OtobaAI's "Connect Talko" (`/talko/partners/connect`) takes a pasted `tkp_live_` key and stores it
 (`key_hint` only is ever shown back).
