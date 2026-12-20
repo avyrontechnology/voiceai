@@ -22,6 +22,9 @@ class Campaign(BaseFields):
     shards: int = C.DEFAULT_SHARDS
     max_concurrency: int = C.DEFAULT_MAX_CONCURRENCY
     from_numbers: list[str] = Field(default_factory=list)
+    max_attempts: int = C.DEFAULT_MAX_ATTEMPTS
+    retry_delay_seconds: int = C.DEFAULT_RETRY_DELAY_SECONDS
+    retry_max_delay_seconds: int = C.DEFAULT_RETRY_MAX_DELAY_SECONDS
 
 
 class Recipient(BaseFields):

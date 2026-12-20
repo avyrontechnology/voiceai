@@ -21,6 +21,13 @@ class CampaignCreate(BaseModel):
     from_numbers: list[str] = Field(default_factory=list, max_length=100)
     max_concurrency: int = Field(default=C.DEFAULT_MAX_CONCURRENCY, ge=1, le=C.MAX_CONCURRENCY)
     shards: int = Field(default=C.DEFAULT_SHARDS, ge=1, le=C.MAX_SHARDS)
+    max_attempts: int = Field(default=C.DEFAULT_MAX_ATTEMPTS, ge=1, le=C.MAX_ATTEMPTS_LIMIT)
+    retry_delay_seconds: int = Field(
+        default=C.DEFAULT_RETRY_DELAY_SECONDS, ge=C.MIN_RETRY_DELAY_SECONDS, le=C.DEFAULT_RETRY_MAX_DELAY_SECONDS
+    )
+    retry_max_delay_seconds: int = Field(
+        default=C.DEFAULT_RETRY_MAX_DELAY_SECONDS, ge=C.MIN_RETRY_DELAY_SECONDS, le=C.DEFAULT_RETRY_MAX_DELAY_SECONDS
+    )
 
 
 class CampaignView(BaseModel):
@@ -35,6 +42,9 @@ class CampaignView(BaseModel):
     shards: int
     max_concurrency: int
     from_numbers: list[str]
+    max_attempts: int
+    retry_delay_seconds: int
+    retry_max_delay_seconds: int
     created_at: datetime
     counts: dict[str, int] = Field(default_factory=dict)
     eta: dict[str, float] | None = None

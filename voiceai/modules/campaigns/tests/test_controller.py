@@ -208,7 +208,9 @@ def _hook_client(wallet: Any) -> AsyncClient:
 
     def _svc() -> CampaignsService:
         real = build_campaigns_service(env, None, None)
-        outcomes = OutcomeProcessor(real._repo.attempts, real._repo.recipients, wallet, real._clock)
+        outcomes = OutcomeProcessor(
+            real._repo.attempts, real._repo.recipients, real._repo.campaigns, wallet, real._clock
+        )
         return CampaignsService(
             real._repo, real._clock, real._ids, env.campaigns_v2_tenants, StaticPartners(), outcomes, (SECRET,)
         )

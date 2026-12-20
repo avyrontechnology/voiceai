@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.core.retry import Unit, park_for_retry, unit_random
 from voiceai.modules.campaigns.models import Attempt, Recipient
 from voiceai.modules.campaigns.ports import (
     AttemptStore,
@@ -42,6 +43,7 @@ class Dialer:
     clock: Clock
     ids: IdGenerator
     fault: FaultHook = _no_fault
+    unit: Unit = unit_random
 
     async def run_one(self, recipient: Recipient, token: str) -> str:
         """Returns the outcome label: released|dialed|rejected|unknown|lost."""
@@ -112,6 +114,21 @@ class Dialer:
                 call_id=result.call_id,
             )
             return "dialed"
+        if result.reason in C.RETRYABLE_REJECTIONS:
+            await self.attempts.cas_state(
+                attempt.attempt_id, expected=C.AttemptState.RESERVED, new=C.AttemptState.FAILED, reason=result.reason
+            )
+            await park_for_retry(
+                self.recipients,
+                recipient.recipient_id,
+                expected=C.RecipientStatus.DIALING,
+                token=token,
+                campaign=campaign,
+                attempts_used=recipient.attempt_count + 1,
+                now=self.clock.now(),
+                unit=self.unit(),
+            )
+            return "rejected"
         await self._finish(
             attempt, recipient, C.AttemptState.FAILED, C.RecipientStatus.FAILED, token, reason=result.reason
         )

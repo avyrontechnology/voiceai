@@ -76,7 +76,7 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
         repo = CampaignsRepository(gone, gone, gone, gone)
     clock = SystemClock()
     secrets = tuple(x.strip() for x in environment.campaign_outcome_secrets.split(",") if x.strip())
-    outcomes = OutcomeProcessor(repo.attempts, repo.recipients, build_wallet_billing(), clock)
+    outcomes = OutcomeProcessor(repo.attempts, repo.recipients, repo.campaigns, build_wallet_billing(), clock)
     return CampaignsService(
         repo,
         clock,

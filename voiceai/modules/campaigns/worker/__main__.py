@@ -61,7 +61,7 @@ async def main() -> None:
         clock,
         ids,
         env.campaign_claim_batch,
-        OutcomeProcessor(attempts, recipients, billing, clock),
+        OutcomeProcessor(attempts, recipients, campaigns, billing, clock),
     )
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):

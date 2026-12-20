@@ -92,7 +92,9 @@ async def dialed(talko_world: World, wallet: FakeWallet | None = None):
     await d.run_one(rows[0], "tok")
     attempt = next(iter(talko_world.attempts.rows.values()))
     wallet = wallet or FakeWallet()
-    proc = OutcomeProcessor(talko_world.attempts, talko_world.recipients, wallet, talko_world.clock)
+    proc = OutcomeProcessor(
+        talko_world.attempts, talko_world.recipients, talko_world.campaigns, wallet, talko_world.clock
+    )
     return attempt, rows[0].recipient_id, proc, wallet
 
 
@@ -108,13 +110,13 @@ async def test_answered_charges_exactly_once_even_when_the_webhook_replays():
     assert wallet.calls == 1 and (await status_of(w, rid)) == C.RecipientStatus.ANSWERED
 
 
-async def test_missed_is_never_charged_and_fails_the_recipient():
+async def test_missed_is_never_charged_and_goes_back_for_retry():
     w = World(3)
     attempt, rid, proc, wallet = await dialed(w)
     assert await proc.apply(attempt.attempt_id, OutcomeReport(C.AttemptState.MISSED), "e") == "applied"
     assert wallet.calls == 0
     assert w.attempts.rows[attempt.attempt_id].billing_state == C.BillingState.NOT_APPLICABLE
-    assert (await status_of(w, rid)) == C.RecipientStatus.FAILED
+    assert (await status_of(w, rid)) == C.RecipientStatus.PENDING
 
 
 async def test_unknown_reference_is_ignored():
@@ -130,7 +132,7 @@ async def test_outcome_arriving_before_the_dial_finished_is_deferred_then_applie
     from voiceai.modules.campaigns.models import Attempt
 
     await w.attempts.insert(Attempt(attempt_id="a9", recipient_id="r0", campaign_id="c1", partner_id="p-1"))
-    proc = OutcomeProcessor(w.attempts, w.recipients, FakeWallet(), w.clock)
+    proc = OutcomeProcessor(w.attempts, w.recipients, w.campaigns, FakeWallet(), w.clock)
     report = OutcomeReport(C.AttemptState.ANSWERED, 10)
     assert await proc.apply("a9", report, "e") == "deferred"
     assert w.attempts.rows["a9"].state == C.AttemptState.RESERVED
@@ -205,3 +207,64 @@ async def test_webhook_json_round_trip_shape():
     body = json.dumps({"external_ref": "a1", "call_status": "answered", "talk_time": 12}).encode()
     parsed = json.loads(body)
     assert classify(parsed["call_status"], parsed["talk_time"]).state == C.AttemptState.ANSWERED
+
+
+async def test_missed_call_is_retried_with_backoff_until_the_cap_then_exhausted():
+    w = World(1)
+    campaign = w.campaigns.rows["c1"]
+    campaign.max_attempts, campaign.retry_delay_seconds = 2, 600
+    attempt, rid, proc, wallet = await dialed(w)
+    proc.unit = lambda: 0.5  # zero jitter
+    assert await proc.apply(attempt.attempt_id, OutcomeReport(C.AttemptState.MISSED), "e1") == "applied"
+    row = await w.recipients.get(rid)
+    assert row is not None and row.status == C.RecipientStatus.PENDING and row.attempt_count == 1
+    assert row.queue_at == w.clock.now() + timedelta(seconds=600)
+    assert await w.recipients.claim_batch("c1", frozenset(range(4)), 5, w.clock.now(), "t", w.clock.now()) == []
+    w.clock.advance(601)
+    d = w.dialer()
+    rows = await w.recipients.claim_batch("c1", frozenset(range(4)), 5, w.clock.now(), "t2", w.clock.now())
+    await d.run_one(rows[0], "t2")
+    second = [a for a in w.attempts.rows.values() if a.attempt_id != attempt.attempt_id][0]
+    await proc.apply(second.attempt_id, OutcomeReport(C.AttemptState.MISSED), "e2")
+    assert await status_of(w, rid) == C.RecipientStatus.EXHAUSTED
+    assert wallet.calls == 0 and len(w.trunk.calls) == 2
+
+
+async def test_answered_is_never_retried_and_failed_outcomes_are_final():
+    w = World(2)
+    attempt, rid, proc, _ = await dialed(w)
+    await proc.apply(attempt.attempt_id, OutcomeReport(C.AttemptState.ANSWERED, 10), "e")
+    assert await status_of(w, rid) == C.RecipientStatus.ANSWERED
+    w2 = World(1)
+    a2, r2, p2, _ = await dialed(w2)
+    await p2.apply(a2.attempt_id, OutcomeReport(C.AttemptState.FAILED), "e")
+    assert await status_of(w2, r2) == C.RecipientStatus.FAILED
+
+
+def test_backoff_doubles_is_jittered_and_capped():
+    from voiceai.modules.campaigns.core.retry import retry_delay
+    from voiceai.modules.campaigns.models import Campaign
+
+    c = Campaign(campaign_id="x", retry_delay_seconds=100, retry_max_delay_seconds=500)
+    assert [retry_delay(c, n, 0.5).total_seconds() for n in (1, 2, 3, 4, 5)] == [100, 200, 400, 500, 500]
+    assert retry_delay(c, 1, 0.0).total_seconds() == 80 and retry_delay(c, 1, 1.0).total_seconds() == 120
+    assert retry_delay(c, 9, 1.0).total_seconds() == 500, "jitter never exceeds the cap"
+
+
+async def test_retryable_trunk_rejection_is_retried_but_hard_rejection_is_not():
+    w = World(2)
+    await w.seed()
+    w.trunk.reject_reason = "busy"
+    w.trunk.reject = {"+919000000000"}
+    d = w.dialer()
+    d.unit = lambda: 0.5
+    rows = await w.recipients.claim_batch("c1", frozenset(range(4)), 5, w.clock.now(), "t", w.clock.now())
+    for r in rows:
+        await d.run_one(r, "t")
+    by = {r.phone_e164: r for r in w.recipients.rows.values()}
+    assert by["+919000000000"].status == C.RecipientStatus.PENDING and by["+919000000000"].attempt_count == 1
+    w.trunk.reject_reason = "invalid"
+    w.clock.advance(C.DEFAULT_RETRY_DELAY_SECONDS + 1)
+    rows = await w.recipients.claim_batch("c1", frozenset(range(4)), 5, w.clock.now(), "t3", w.clock.now())
+    await d.run_one(rows[0], "t3")
+    assert by["+919000000000"].status == C.RecipientStatus.FAILED  # type: ignore[comparison-overlap]

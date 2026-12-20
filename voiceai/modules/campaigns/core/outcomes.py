@@ -15,11 +15,13 @@ from datetime import datetime, timedelta
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.core.retry import Unit, park_for_retry, unit_random
 from voiceai.modules.campaigns.models import Attempt
 from voiceai.modules.campaigns.ports import (
     AttemptStore,
     BillingPort,
     BillingRejected,
+    CampaignStore,
     Clock,
     OutcomeReport,
     RecipientStore,
@@ -62,8 +64,10 @@ class OutcomeProcessor:
 
     attempts: AttemptStore
     recipients: RecipientStore
+    campaigns: CampaignStore
     billing: BillingPort
     clock: Clock
+    unit: Unit = unit_random
 
     async def apply(self, attempt_id: str, report: OutcomeReport, event_id: str | None = None) -> str:
         """Returns `ignored` (unknown ref), `deferred` (dial still in flight), `duplicate` or `applied`."""
@@ -89,15 +93,35 @@ class OutcomeProcessor:
                 break
         if not won:
             return "duplicate"
-        target = C.RecipientStatus.ANSWERED if report.state == C.AttemptState.ANSWERED else C.RecipientStatus.FAILED
-        for expected_status in (C.RecipientStatus.AWAITING_OUTCOME, C.RecipientStatus.DIALING):
-            if await self.recipients.cas(
-                attempt.recipient_id, expected=expected_status, token=None, new=target, lease_until=None
-            ):
-                break
+        await self._advance_recipient(attempt, report)
         if report.state == C.AttemptState.ANSWERED:
             await self.settle(await self.attempts.get(attempt_id) or attempt)
         return "applied"
+
+    async def _advance_recipient(self, attempt: Attempt, report: OutcomeReport) -> None:
+        """Answered/failed finish the recipient; a missed call is retried per the campaign policy (never an answer)."""
+        for expected in (C.RecipientStatus.AWAITING_OUTCOME, C.RecipientStatus.DIALING):
+            if report.state == C.AttemptState.MISSED:
+                campaign = await self.campaigns.get(attempt.campaign_id)
+                recipient = await self.recipients.get(attempt.recipient_id)
+                if campaign is not None and recipient is not None:
+                    if await park_for_retry(
+                        self.recipients,
+                        attempt.recipient_id,
+                        expected=expected,
+                        token=None,
+                        campaign=campaign,
+                        attempts_used=recipient.attempt_count,
+                        now=self.clock.now(),
+                        unit=self.unit(),
+                    ):
+                        return
+                    continue
+            target = C.RecipientStatus.ANSWERED if report.state == C.AttemptState.ANSWERED else C.RecipientStatus.FAILED
+            if await self.recipients.cas(
+                attempt.recipient_id, expected=expected, token=None, new=target, lease_until=None
+            ):
+                return
 
     async def settle(self, attempt: Attempt) -> None:
         """Charge a pending attempt once; transient errors leave it pending for the reconciler."""

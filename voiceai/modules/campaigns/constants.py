@@ -113,3 +113,12 @@ SIGNATURE_MESSAGE = "Invalid webhook signature"
 BAD_OUTCOME_MESSAGE = "Unreadable outcome payload"
 DEFERRED_MESSAGE = "Dial still in flight; retry shortly"
 OUTCOME_RECONCILE_EVERY_TICKS = 30
+
+RETRY_JITTER = 0.2
+DEFAULT_MAX_ATTEMPTS = 3
+DEFAULT_RETRY_DELAY_SECONDS = 1800
+DEFAULT_RETRY_MAX_DELAY_SECONDS = 86_400
+MAX_ATTEMPTS_LIMIT = 10
+MIN_RETRY_DELAY_SECONDS = 60
+#: Definite trunk refusals worth another try; auth/invalid/forbidden are never retried.
+RETRYABLE_REJECTIONS = frozenset({"busy", "busy_rejected", "trunk_unavailable"})
