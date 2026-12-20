@@ -116,6 +116,10 @@ class Environment(BaseModel):
     #: Campaigns v2 per-partner flag (spec 0084): comma-separated tenant ids that may use
     #: `/api/v1/campaigns`; `*` enables everyone. Empty (default) keeps the surface invisible (404).
     campaigns_v2_tenants: str = ""
+    #: Spec 0090: mirror this engine's `sk_live_` keys (metadata only, no secret or hash) into
+    #: console-core's central key registry so one list shows every key. Best-effort and never
+    #: blocks key creation/revocation. `CENTRAL_KEY_MIRROR` in the environment; default off.
+    central_key_mirror: bool = False
     #: Campaign worker (spec 0084): rows claimed per tick, idle poll interval, and dial provider.
     #: `fake` (default) or `talko` (real PlaceCall with external_ref); the worker refuses anything else.
     #: Comma-separated Talko webhook signing secrets accepted by `POST /campaigns/outcomes` (empty = reject all).

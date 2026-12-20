@@ -55,6 +55,30 @@ class ApiKeyServiceClient(TalkoGRPCClient):
         }
 
     @TalkoGRPCClient.call_with_retry
+    async def mirror_api_key(
+        self,
+        action: str,
+        external_id: str,
+        partner_id: str = "",
+        name: str = "",
+        prefix: str = "",
+        scopes: list[str] | None = None,
+        expires_at_ms: int = 0,
+    ) -> bool:
+        """Record (``upsert``) or revoke one engine key in console-core's view-only registry."""
+        request = api_key_service_pb2.MirrorApiKeyRequest(
+            action=action,
+            external_id=external_id,
+            partner_id=partner_id,
+            name=name,
+            prefix=prefix,
+            scopes=scopes or [],
+            expires_at=expires_at_ms,
+        )
+        response = await self.stub.MirrorApiKey(request)
+        return bool(response.ok)
+
+    @TalkoGRPCClient.call_with_retry
     async def get_api_by_partner_id(self, partner_id) -> dict | None:
         pid = console_id_str(partner_id)
         logger.info(f"Sending GetApiByPartnerId request partner_id={pid}")

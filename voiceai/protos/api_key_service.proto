@@ -7,6 +7,8 @@ service ApiKeyService {
     // RPC to validate an API key and retrieve its details
     rpc ValidateApiKey (ValidateApiKeyRequest) returns (ValidateApiKeyResponse);
     rpc GetApiByPartnerId(GetApiKeyPartnerIdRequest) returns (PartnerApiKeyResponse);
+    // View-only registry of OtobaAI engine keys (spec-0090). Never creates a credential.
+    rpc MirrorApiKey(MirrorApiKeyRequest) returns (MirrorApiKeyResponse);
 }
 
 // Request message for validating an API key
@@ -38,4 +40,20 @@ message PartnerApiKeyResponse {
     string description = 3;
     bool is_active = 4;
     string partner_id = 5;
+}
+
+// Engine -> console-core: record (or revoke) a hash-free mirror of an engine key.
+message MirrorApiKeyRequest {
+    string action = 1;        // "upsert" | "revoke"
+    string external_id = 2;   // Engine key_id; idempotency key
+    string partner_id = 3;    // Console partner UUID (upsert only)
+    string name = 4;          // Display label
+    string prefix = 5;        // Non-secret key prefix
+    repeated string scopes = 6;
+    int64 expires_at = 7;     // Epoch ms; 0 = never
+}
+
+message MirrorApiKeyResponse {
+    bool ok = 1;
+    bool found = 2;           // revoke only: false if there was no such mirror
 }

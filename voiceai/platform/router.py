@@ -10,6 +10,7 @@ from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from voiceai.modules.auth.key_mirror import mirror_key_created, mirror_key_revoked
 from voiceai.helpers.logger_config import configure_logger
 from voiceai.common.datetime_utils import utc_now as utcnow
 from voiceai.platform.models import (
@@ -787,18 +788,18 @@ async def create_api_key(
     key_id = new_id("key")
     prefix = f"sk_live_{secrets.token_hex(2)}"
     full_key = f"{prefix}{secrets.token_urlsafe(32)}"
-    await store.save_api_key(
-        ApiKey(
-            key_id=key_id,
-            name=payload.name,
-            prefix=prefix,
-            key_hash=token_hash(full_key),
-            scopes=list(payload.scopes),
-            expires_at=utcnow() + timedelta(days=payload.expires_in_days) if payload.expires_in_days else None,
-            created_by=principal.user_id,
-        )
+    saved_key = ApiKey(
+        key_id=key_id,
+        name=payload.name,
+        prefix=prefix,
+        key_hash=token_hash(full_key),
+        scopes=list(payload.scopes),
+        expires_at=utcnow() + timedelta(days=payload.expires_in_days) if payload.expires_in_days else None,
+        created_by=principal.user_id,
     )
+    await store.save_api_key(saved_key)
     await audit(store, "key_created", principal.user_id, principal.email, f"{payload.name} [{','.join(payload.scopes)}]")
+    await mirror_key_created(saved_key, principal.tenant_id)
     logger.info(f"API key {key_id} created")
     return CreateApiKeyResponse(key_id=key_id, name=payload.name, prefix=prefix, key=full_key)
 
@@ -819,6 +820,7 @@ async def delete_api_key(
     if not await store.delete_api_key(key_id):
         raise _not_found("API key", key_id)
     await audit(store, "key_deleted", principal.user_id, principal.email, key_id)
+    await mirror_key_revoked(key_id)
     return DeletedResponse()
 
 
