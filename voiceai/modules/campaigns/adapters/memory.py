@@ -76,37 +76,52 @@ class MemoryCampaignStore:
 
 
 class MemoryRecipientStore:
-    """Recipient store; no await between check and write, so each CAS is atomic on one event loop."""
+    """Recipient store; no await between check and write, so each CAS is atomic on one event loop.
+
+    Keeps small indexes (phones, pending per shard, leased/dialing) so large synthetic runs stay linear.
+    """
 
     def __init__(self) -> None:
         self.rows: dict[str, Recipient] = {}
+        self._phones: set[tuple[str, str]] = set()
+        self._pending: dict[tuple[str, int], dict[str, None]] = {}
+        self._live: dict[RecipientStatus, dict[str, None]] = {RecipientStatus.LEASED: {}, RecipientStatus.DIALING: {}}
+
+    def _track(self, row: Recipient, old: RecipientStatus | None, new: RecipientStatus) -> None:
+        if old == RecipientStatus.PENDING:
+            self._pending.get((row.campaign_id, row.shard), {}).pop(row.recipient_id, None)
+        if old in self._live:
+            self._live[old].pop(row.recipient_id, None)
+        if new == RecipientStatus.PENDING:
+            self._pending.setdefault((row.campaign_id, row.shard), {})[row.recipient_id] = None
+        if new in self._live:
+            self._live[new][row.recipient_id] = None
 
     async def add(self, recipient: Recipient, now: datetime) -> bool:
         """Insert unless (campaign, phone) already exists. Returns True when inserted."""
-        if any(
-            r.campaign_id == recipient.campaign_id and r.phone_e164 == recipient.phone_e164 for r in self.rows.values()
-        ):
+        key = (recipient.campaign_id, recipient.phone_e164)
+        if key in self._phones:
             return False
+        self._phones.add(key)
         recipient.queue_at = now
         self.rows[recipient.recipient_id] = recipient
+        self._track(recipient, None, recipient.status)
         return True
 
     async def claim_batch(
         self, campaign_id: str, shards: frozenset[int], limit: int, now: datetime, token: str, lease_until: datetime
     ) -> list[Recipient]:
         """Claim batch."""
-        due = [
-            r
-            for r in self.rows.values()
-            if r.campaign_id == campaign_id
-            and r.status == RecipientStatus.PENDING
-            and r.shard in shards
-            and r.queue_at is not None
-            and r.queue_at <= now
-        ]
-        due.sort(key=lambda r: (r.queue_at, r.recipient_id))
-        won = due[:limit]
+        won: list[Recipient] = []
+        for shard in sorted(shards):
+            for rid in self._pending.get((campaign_id, shard), {}):
+                if len(won) >= limit:
+                    break
+                row = self.rows[rid]
+                if row.queue_at is not None and row.queue_at <= now:
+                    won.append(row)
         for r in won:
+            self._track(r, RecipientStatus.PENDING, RecipientStatus.LEASED)
             r.status, r.lease_token, r.lease_until, r.queue_at = RecipientStatus.LEASED, token, lease_until, None
             r.version += 1
         return [r.model_copy(deep=True) for r in won]
@@ -123,6 +138,7 @@ class MemoryRecipientStore:
         row = self.rows.get(recipient_id)
         if row is None or row.status != expected or (token is not None and row.lease_token != token):
             return False
+        self._track(row, expected, new)
         row.status, row.version = new, row.version + 1
         for key, value in fields.items():
             setattr(row, key, value)
@@ -130,8 +146,14 @@ class MemoryRecipientStore:
 
     async def expired(self, status: RecipientStatus, now: datetime, limit: int) -> list[Recipient]:
         """Expired."""
-        rows = [r for r in self.rows.values() if r.status == status and r.lease_until and r.lease_until <= now]
-        return [r.model_copy(deep=True) for r in rows[:limit]]
+        out: list[Recipient] = []
+        for rid in self._live.get(status, {}):
+            row = self.rows[rid]
+            if row.lease_until and row.lease_until <= now:
+                out.append(row.model_copy(deep=True))
+                if len(out) >= limit:
+                    break
+        return out
 
     async def list_page(
         self, campaign_id: str, status: RecipientStatus | None, after: str | None, limit: int

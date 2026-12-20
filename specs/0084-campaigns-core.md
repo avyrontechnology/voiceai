@@ -128,7 +128,7 @@ Required cases (edge-case register ids from the plan):
   go to the error file; huge-row/oversize rejected; CSV-injection stripped;
 - tenant isolation on every endpoint and in the worker; flag off -> 404;
 - arch test for the port boundary;
-- benchmark ladder script `scripts/campaigns_bench.py` (10k -> 10M synthetic, FakeTrunk); a rung is
+- benchmark ladder script `python -m voiceai.modules.campaigns.bench` (synthetic rungs, FakeTrunk; scripts/ is git-ignored in this repo); a rung is
   claimed only when its run passes; CI runs the 10k rung.
 
 Coverage >= 85% on the module.
