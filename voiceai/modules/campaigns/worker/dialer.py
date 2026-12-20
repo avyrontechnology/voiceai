@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 
 from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.core.capacity import CircuitBreaker
 from voiceai.modules.campaigns.core.retry import Unit, park_for_retry, unit_random
 from voiceai.modules.campaigns.models import Attempt, Recipient
 from voiceai.modules.campaigns.ports import (
@@ -20,6 +22,7 @@ from voiceai.modules.campaigns.ports import (
     IdGenerator,
     RecipientStore,
 )
+from voiceai.modules.campaigns.worker.capacity import Capacity
 
 FaultHook = Callable[[str], Awaitable[None]]
 STEP_DIALING = "after_dialing"
@@ -45,9 +48,11 @@ class Dialer:
     ids: IdGenerator
     fault: FaultHook = _no_fault
     unit: Unit = unit_random
+    capacity: Capacity | None = None
+    breaker: CircuitBreaker = field(default_factory=CircuitBreaker)
 
     async def run_one(self, recipient: Recipient, token: str) -> str:
-        """Returns the outcome label: released|deferred|withheld|dialed|rejected|unknown|lost."""
+        """Returns the outcome label: released|deferred|withheld|held|no_line|dialed|rejected|unknown|lost."""
         from datetime import timedelta
 
         campaign = await self.campaigns.get(recipient.campaign_id)
@@ -72,6 +77,13 @@ class Dialer:
         decision = await self.compliance.evaluate(campaign, recipient, now)
         if decision.kind != "allow":
             return await self._withheld(recipient, token, decision)
+        if not self.breaker.allows(now):
+            return await self._hold(recipient, token, self.breaker.retry_at(now), "held")
+        ok_line, from_did = self.capacity.acquire_line(campaign) if self.capacity else (True, None)
+        if not ok_line:
+            return await self._hold(recipient, token, now + timedelta(seconds=C.LINE_WAIT_SECONDS), "no_line")
+        if self.capacity is None and campaign.from_numbers:
+            from_did = campaign.from_numbers[recipient.shard % len(campaign.from_numbers)]
         grace = now + timedelta(seconds=C.DIAL_GRACE_SECONDS)
         if not await self.recipients.cas(
             recipient.recipient_id,
@@ -83,9 +95,6 @@ class Dialer:
         ):
             return "lost"
         await self.fault(STEP_DIALING)
-        from_did = (
-            campaign.from_numbers[recipient.shard % len(campaign.from_numbers)] if campaign.from_numbers else None
-        )
         attempt = Attempt(
             attempt_id=self.ids.new_id(),
             recipient_id=recipient.recipient_id,
@@ -105,8 +114,10 @@ class Dialer:
                 partner_id=campaign.partner_id,
             )
         except Exception:  # why: any error after the call may have left means the carrier might have dialed
+            self.breaker.failure(self.clock.now())
             await self._finish(attempt, recipient, C.AttemptState.UNKNOWN, C.RecipientStatus.AWAITING_OUTCOME, token)
             return "unknown"
+        self.breaker.success()
         await self.fault(STEP_PLACED)
         if isinstance(result, DialAccepted):
             await self._finish(
@@ -137,6 +148,19 @@ class Dialer:
             attempt, recipient, C.AttemptState.FAILED, C.RecipientStatus.FAILED, token, reason=result.reason
         )
         return "rejected"
+
+    async def _hold(self, recipient: Recipient, token: str, until: datetime, label: str) -> str:
+        """Capacity said wait (trunk breaker open / no free line): back to pending, no attempt consumed."""
+        ok = await self.recipients.cas(
+            recipient.recipient_id,
+            expected=C.RecipientStatus.LEASED,
+            token=token,
+            new=C.RecipientStatus.PENDING,
+            queue_at=until,
+            lease_token=None,
+            lease_until=None,
+        )
+        return label if ok else "lost"
 
     async def _withheld(self, recipient: Recipient, token: str, decision: Decision) -> str:
         """Compliance said no: re-queue until the window opens, or finish the recipient as dnc/skipped."""

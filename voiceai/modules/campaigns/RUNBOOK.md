@@ -22,3 +22,10 @@
 - A recipient `skipped` with `skip_reason` = `consent` / `unsupported_country` / `no_calling_window`, or `dnc`, was withheld on purpose.
 - Many `pending` recipients with a future `queue_at` after hours is normal (window deferral); the campaign resumes at opening time.
 - Change a rule: ship a new `policies/<pack>.json` and bump `DEFAULT_POLICY_PACK`; no logic change.
+
+## Throughput (spec 0088)
+
+- Campaign "slow": check its in-flight count against `max_concurrency` first (calls awaiting outcomes hold slots), then the
+  partner total against `CAMPAIGN_PARTNER_MAX_CONCURRENCY`, then lines (`CAMPAIGN_LINE_CAPACITY` per DID).
+- Many `pending` recipients with `queue_at` a few seconds ahead and `attempt_count` 0 = waiting for a line or breaker cooldown.
+- A stuck `accepted` attempt keeps a slot until its webhook or the reconciler resolves it (see Outcomes).

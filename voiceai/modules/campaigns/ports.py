@@ -141,6 +141,11 @@ class AttemptStore(Protocol):
     async def stale(self, state: AttemptState, before: datetime, limit: int) -> list[Attempt]:
         """Attempts in `state` started before `before` (the reconciler's work list)."""
 
+    async def count_in_flight(
+        self, *, campaign_id: str | None = None, partner_id: str | None = None, from_did: str | None = None
+    ) -> int:
+        """Attempts still holding a call slot (`reserved` or `accepted`), filtered by exactly one key."""
+
     async def billing_due(self, before: datetime, limit: int) -> list[Attempt]:
         """Answered attempts whose charge is still `pending`, resolved before `before`."""
 

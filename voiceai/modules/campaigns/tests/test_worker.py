@@ -6,8 +6,8 @@ import pytest
 
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.adapters.memory import AllowAll
-from voiceai.modules.campaigns.tests.world import SHARDS, World
 from voiceai.modules.campaigns.ports import Decision
+from voiceai.modules.campaigns.tests.world import SHARDS, World
 from voiceai.modules.campaigns.worker import dialer as D
 from voiceai.modules.campaigns.worker.claimer import Claimer
 from voiceai.modules.campaigns.worker.reaper import reap

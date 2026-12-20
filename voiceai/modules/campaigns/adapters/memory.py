@@ -213,23 +213,48 @@ class MemoryRecipientStore:
 class MemoryAttemptStore:
     """Attempt store."""
 
+    HOLDING = (AttemptState.RESERVED, AttemptState.ACCEPTED)
+
     def __init__(self) -> None:
         self.rows: dict[str, Attempt] = {}
+        self._held: dict[tuple[str, str], int] = {}
+
+    def _hold(self, row: Attempt, delta: int) -> None:
+        for key in (("c", row.campaign_id), ("p", row.partner_id), ("d", row.from_did or "")):
+            self._held[key] = self._held.get(key, 0) + delta
 
     async def insert(self, attempt: Attempt) -> None:
         """Insert."""
         if attempt.attempt_id in self.rows:
             raise ValueError("duplicate attempt_id")
         self.rows[attempt.attempt_id] = attempt
+        if attempt.state in self.HOLDING:
+            self._hold(attempt, 1)
+
+    async def count_in_flight(
+        self, *, campaign_id: str | None = None, partner_id: str | None = None, from_did: str | None = None
+    ) -> int:
+        """Slots held by `reserved`/`accepted` attempts for one key."""
+        key = (
+            ("c", campaign_id)
+            if campaign_id is not None
+            else ("p", partner_id)
+            if partner_id is not None
+            else ("d", from_did or "")
+        )
+        return self._held.get(key, 0)
 
     async def cas_state(self, attempt_id: str, *, expected: AttemptState, new: AttemptState, **fields: Any) -> bool:
         """Cas state."""
         row = self.rows.get(attempt_id)
         if row is None or row.state != expected:
             return False
+        was = row.state in self.HOLDING
         row.state = new
         for key, value in fields.items():
             setattr(row, key, value)
+        if was and new not in self.HOLDING:
+            self._hold(row, -1)
         return True
 
     async def open_for_recipient(self, recipient_id: str) -> list[Attempt]:

@@ -232,3 +232,18 @@ async def test_dnc_store_is_tenant_scoped_idempotent_and_paged(stores):
     assert await dnc.list_page("t1", "+919000000002", 2) == ["+919000000003"]
     assert await dnc.remove("t1", ["+919000000001", "+919999999999"]) == 1
     assert not await dnc.contains("t1", "+919000000001")
+
+
+async def test_in_flight_counts_hold_only_reserved_and_accepted(stores):
+    atts = stores[2]
+    for i, (camp, did) in enumerate([("c1", "d1"), ("c1", "d2"), ("c2", "d1")]):
+        await atts.insert(
+            Attempt(attempt_id=f"f{i}", recipient_id=f"r{i}", campaign_id=camp, partner_id="p", from_did=did)
+        )
+    assert await atts.count_in_flight(campaign_id="c1") == 2 and await atts.count_in_flight(partner_id="p") == 3
+    assert await atts.count_in_flight(from_did="d1") == 2
+    await atts.cas_state("f0", expected=C.AttemptState.RESERVED, new=C.AttemptState.ACCEPTED)
+    assert await atts.count_in_flight(campaign_id="c1") == 2, "accepted still holds a slot"
+    await atts.cas_state("f0", expected=C.AttemptState.ACCEPTED, new=C.AttemptState.ANSWERED)
+    await atts.cas_state("f1", expected=C.AttemptState.RESERVED, new=C.AttemptState.UNKNOWN)
+    assert await atts.count_in_flight(campaign_id="c1") == 0 and await atts.count_in_flight(from_did="d1") == 1

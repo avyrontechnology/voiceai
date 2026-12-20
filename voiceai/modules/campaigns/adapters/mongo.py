@@ -47,6 +47,8 @@ class MongoIndexes:
         await attempts.create_index([("attempt_id", ASCENDING)], unique=True)
         await attempts.create_index([("recipient_id", ASCENDING), ("started_at", ASCENDING)])
         await attempts.create_index([("state", ASCENDING), ("started_at", ASCENDING)])
+        for key in ("campaign_id", "partner_id", "from_did"):
+            await attempts.create_index([(key, ASCENDING), ("state", ASCENDING)])
         await attempts.create_index(
             [("billing_state", ASCENDING), ("outcome_at", ASCENDING)],
             partialFilterExpression={"billing_state": C.BillingState.PENDING.value},
@@ -324,6 +326,21 @@ class MongoAttemptStore:
         await self._ix.ensure()
         cursor = self._c.find({"state": state.value, "started_at": {"$lt": before}}).limit(limit)
         return [_model(Attempt, d) async for d in cursor]
+
+    async def count_in_flight(
+        self, *, campaign_id: str | None = None, partner_id: str | None = None, from_did: str | None = None
+    ) -> int:
+        """Attempts holding a call slot (`reserved`/`accepted`) for one key (indexed)."""
+        await self._ix.ensure()
+        key = (
+            {"campaign_id": campaign_id}
+            if campaign_id is not None
+            else {"partner_id": partner_id}
+            if partner_id is not None
+            else {"from_did": from_did}
+        )
+        holding = [C.AttemptState.RESERVED.value, C.AttemptState.ACCEPTED.value]
+        return int(await self._c.count_documents({**key, "state": {"$in": holding}}))
 
     async def billing_due(self, before: datetime, limit: int) -> list[Attempt]:
         """Answered attempts with an unfinished charge."""

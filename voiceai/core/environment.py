@@ -123,6 +123,9 @@ class Environment(BaseModel):
     campaign_claim_batch: int = 200
     campaign_poll_seconds: float = 1.0
     campaign_dial_provider: str = "fake"
+    #: Most calls in flight per partner across all its campaigns; lines (DIDs) get `campaign_line_capacity` each.
+    campaign_partner_max_concurrency: int = 200
+    campaign_line_capacity: int = 5
     db_backend: Literal["memory", "mongo"] = DB_BACKEND_MEMORY
     db_url: str = ""
     #: Preferred MongoDB connection string (Atlas `mongodb+srv://...`). Wins over `db_url`

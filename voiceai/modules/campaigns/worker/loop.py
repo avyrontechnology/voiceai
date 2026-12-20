@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass, field
 
 from voiceai.common.logger import get_logger
@@ -59,14 +60,24 @@ class WorkerLoop:
         await reap(self.recipients, self.dialer.attempts, self.clock)
         if self.outcomes is not None and self._ticks % C.OUTCOME_RECONCILE_EVERY_TICKS == 0:
             await self.outcomes.reconcile(self.outcome_source)
-        for campaign in await self.campaigns.list_running():
+        running = await self.campaigns.list_running()
+        capacity = self.dialer.capacity
+        allowance = await capacity.allocate(running) if capacity else {}
+        if capacity:
+            await capacity.refresh_lines(running)
+        for campaign in running:
             claimer = self._claimer(campaign.campaign_id)
-            limit = min(self.claim_batch, campaign.max_concurrency)
-            token, rows = await claimer.claim(campaign.campaign_id, campaign.shards, limit)
+            await claimer.refresh(campaign.campaign_id, campaign.shards)
+            share = len(claimer.held) / campaign.shards
+            room = (
+                allowance.get(campaign.campaign_id, campaign.max_concurrency) if capacity else campaign.max_concurrency
+            )
+            limit = min(self.claim_batch, math.ceil(room * share)) if claimer.held else 0
+            token, rows = await claimer.claim(campaign.campaign_id, campaign.shards, limit) if limit else ("", [])
             if rows:
                 await asyncio.gather(*(self.dialer.run_one(row, token) for row in rows))
                 dispatched += len(rows)
-            elif claimer.held:
+            elif claimer.held and room > 0:
                 await self._complete_if_drained(campaign.campaign_id)
             if self._ticks % C.RECONCILE_EVERY_TICKS == 0:
                 await self._reconcile(campaign.campaign_id)

@@ -27,6 +27,7 @@ from voiceai.modules.campaigns.adapters.wallet_billing import build_wallet_billi
 from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor
 from voiceai.modules.campaigns.core.policy import PackPolicy, load_pack
 from voiceai.modules.campaigns.ports import CompliancePolicy, DialProvider
+from voiceai.modules.campaigns.worker.capacity import Capacity
 from voiceai.modules.campaigns.worker.dialer import Dialer
 from voiceai.modules.campaigns.worker.loop import WorkerLoop
 
@@ -56,7 +57,13 @@ async def main() -> None:
     )
     trunk: DialProvider = FakeTrunk() if env.campaign_dial_provider == "fake" else build_talko_provider(env)
     billing: Any = stub if env.campaign_dial_provider == "fake" else build_wallet_billing()
-    dialer = Dialer(campaigns, recipients, attempts, trunk, billing, policy, clock, ids)
+    capacity = Capacity(
+        attempts,
+        env.campaign_partner_max_concurrency,
+        env.campaign_line_capacity,
+        enforce=env.campaign_dial_provider != "fake",
+    )
+    dialer = Dialer(campaigns, recipients, attempts, trunk, billing, policy, clock, ids, capacity=capacity)
     loop = WorkerLoop(
         f"worker-{uuid.uuid4().hex[:8]}",
         campaigns,
