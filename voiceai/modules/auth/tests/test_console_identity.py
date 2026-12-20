@@ -196,6 +196,21 @@ class TestApiKeyResolution:
         assert principal.has_scope("platform:write") is False
         assert context.tenant_id == "p-1"
 
+    @pytest.mark.parametrize(
+        "audiences, accepted",
+        [(["obotaai"], True), (["talko", "obotaai"], True), ([], True), (None, True), (["talko"], False)],
+    )
+    async def test_central_key_audience_is_enforced(self, audiences, accepted):
+        """spec-0090: a ck_ key issued for other products is refused here; legacy keys (no audiences) pass."""
+        result = {"id": "k", "partner_id": "p-1", "is_active": True, "scopes": ["platform:read"], "user_context": ""}
+        if audiences is not None:
+            result["audiences"] = audiences
+        resolver = ConsolePrincipalResolver(FakeAuthClient(), api_key_client=FakeApiKeyClient(validate_result=result))
+
+        _, principal = await resolver.resolve_request_identity(None, "Bearer ck_live_abc", "req-1")
+
+        assert (principal is not None) is accepted
+
     async def test_invalid_key_is_anonymous(self):
         api_key_client = FakeApiKeyClient(validate_result=None)
         resolver = ConsolePrincipalResolver(FakeAuthClient(), api_key_client=api_key_client)

@@ -48,6 +48,10 @@ class ApiKeyServiceClient(TalkoGRPCClient):
             "is_active": response.is_active,
             "scopes": list(response.scopes),
             "user_context": response.user_context,
+            # spec-0090: empty audiences = legacy key valid for any product
+            "audiences": list(response.audiences),
+            "expires_at": response.expires_at or None,
+            "key_prefix": response.key_prefix,
         }
 
     @TalkoGRPCClient.call_with_retry

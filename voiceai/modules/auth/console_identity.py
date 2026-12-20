@@ -91,6 +91,8 @@ __all__ = ["ConsolePrincipalResolver"]
 _JWT_DOT_COUNT = 2
 
 
+OBOTAAI_AUDIENCE = "obotaai"
+
 class ConsolePrincipalResolver:
     """Resolves credentials via the local AuthService first, console-core's
     AuthService + ApiKeyService second (see the module docstring for why
@@ -192,6 +194,10 @@ class ConsolePrincipalResolver:
             return None
         result = await self._api_key_client.validate_api_key(secret)
         if result is None:
+            return None
+        # spec-0090: a central key issued for specific products must name this one.
+        audiences = result.get("audiences") or []
+        if audiences and OBOTAAI_AUDIENCE not in audiences:
             return None
         user_id = _user_id_from_context(result.get("user_context"))
         return Principal(

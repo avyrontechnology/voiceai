@@ -26,6 +26,9 @@ message ValidateApiKeyResponse {
     bool is_active = 4;    // Whether the key is active
     repeated string scopes = 5;   // Permission slugs granted to this key
     string user_context = 6;      // JSON object (may be empty) about the key's generator
+    repeated string audiences = 7; // Products that may accept this key (empty = legacy/any)
+    int64 expires_at = 8;          // Epoch ms; 0 = never expires
+    string key_prefix = 9;         // Non-secret identifier, safe to log
 }
 
 

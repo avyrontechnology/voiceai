@@ -67,6 +67,10 @@ class TestValidateApiKey:
             "is_active": True,
             "scopes": ["talko:get_leads", "obotaai:create_agent"],
             "user_context": '{"user_id": "u-1"}',
+            # spec-0090 additions: a legacy key has no audiences, expiry or prefix
+            "audiences": [],
+            "expires_at": None,
+            "key_prefix": "",
         }
 
     @pytest.mark.asyncio
