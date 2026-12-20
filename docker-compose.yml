@@ -37,6 +37,20 @@ services:
     networks:
       - voiceai
 
+  # Campaigns v2 worker (spec 0084). Same image; scale with `--scale campaign-worker=N`.
+  # Opt-in via the `campaigns` profile so nothing starts by default. Needs DB_BACKEND=mongo
+  # and REDIS_CACHE_URL (shard leases). Dials only the `fake` provider until spec 0085.
+  campaign-worker:
+    build: .
+    restart: on-failure
+    profiles: ["campaigns"]
+    command: ["python", "-m", "voiceai.modules.campaigns.worker"]
+    env_file:
+      - .env
+    stop_grace_period: 30s
+    networks:
+      - voiceai
+
   # Example telephony trunks (local_setup/telephony_server). Each dials the
   # carrier and hands the answered call to voiceai-app's websocket. None of them
   # uses Redis: the `redis.asyncio` import in the Twilio/Plivo files is never

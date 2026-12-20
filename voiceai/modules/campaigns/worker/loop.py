@@ -1,0 +1,83 @@
+"""Worker loop: one `tick()` claims and dials every running campaign, reaps, and completes finished ones."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+
+from voiceai.common.logger import get_logger
+from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.ports import CampaignStore, Clock, IdGenerator, LeaseStore, RecipientStore
+from voiceai.modules.campaigns.worker.claimer import Claimer
+from voiceai.modules.campaigns.worker.dialer import Dialer
+from voiceai.modules.campaigns.worker.reaper import reap
+
+logger: logging.Logger = get_logger(C.MODULE_NAME)
+ACTIVE_STATUSES = (
+    C.RecipientStatus.PENDING,
+    C.RecipientStatus.LEASED,
+    C.RecipientStatus.DIALING,
+    C.RecipientStatus.RETRY_WAIT,
+)
+
+
+@dataclass
+class WorkerLoop:
+    """One worker replica. Replicas share nothing but the stores and the lease store."""
+
+    owner: str
+    campaigns: CampaignStore
+    recipients: RecipientStore
+    dialer: Dialer
+    leases: LeaseStore
+    clock: Clock
+    ids: IdGenerator
+    claim_batch: int = C.DEFAULT_CLAIM_BATCH
+    _claimers: dict[str, Claimer] = field(default_factory=dict)
+
+    def _claimer(self, campaign_id: str) -> Claimer:
+        if campaign_id not in self._claimers:
+            self._claimers[campaign_id] = Claimer(self.owner, self.leases, self.recipients, self.clock, self.ids)
+        return self._claimers[campaign_id]
+
+    async def tick(self) -> int:
+        """Run one pass; returns how many recipients were dispatched."""
+        dispatched = 0
+        await reap(self.recipients, self.dialer.attempts, self.clock)
+        for campaign in await self.campaigns.list_running():
+            claimer = self._claimer(campaign.campaign_id)
+            limit = min(self.claim_batch, campaign.max_concurrency)
+            token, rows = await claimer.claim(campaign.campaign_id, campaign.shards, limit)
+            if rows:
+                await asyncio.gather(*(self.dialer.run_one(row, token) for row in rows))
+                dispatched += len(rows)
+            elif claimer.held:
+                await self._complete_if_drained(campaign.campaign_id)
+        return dispatched
+
+    async def _complete_if_drained(self, campaign_id: str) -> None:
+        counts = await self.recipients.count_by_status(campaign_id)
+        if any(counts.get(s, 0) for s in ACTIVE_STATUSES):
+            return
+        if await self.campaigns.cas_status(campaign_id, C.CampaignStatus.RUNNING, C.CampaignStatus.COMPLETED):
+            await self.campaigns.add_event(
+                campaign_id, None, C.CampaignStatus.RUNNING.value, C.CampaignStatus.COMPLETED.value
+            )
+            logger.info("campaign completed", extra={"campaign_id": campaign_id})
+
+    async def run_forever(self, stop: asyncio.Event, poll_seconds: float) -> None:
+        """Tick until `stop` is set, then release every lease (graceful shutdown)."""
+        while not stop.is_set():
+            try:
+                busy = await self.tick()
+            except Exception:  # why: one bad tick must not kill the replica; the next tick retries from stores
+                logger.exception("campaign worker tick failed")
+                busy = 0
+            if not busy:
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=poll_seconds)
+                except asyncio.TimeoutError:
+                    pass
+        for campaign_id, claimer in self._claimers.items():
+            await claimer.release_all(campaign_id)

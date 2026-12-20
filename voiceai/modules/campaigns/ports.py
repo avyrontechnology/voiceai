@@ -58,6 +58,10 @@ class CampaignStore(Protocol):
     async def cas_status(self, campaign_id: str, expected: CampaignStatus, new: CampaignStatus) -> bool:
         """Cas status."""
 
+    async def list_running(self) -> list[Campaign]:
+        """Campaigns currently `running` (all tenants; worker use only)."""
+        ...
+
     async def insert(self, campaign: Campaign) -> None:
         """Insert."""
 

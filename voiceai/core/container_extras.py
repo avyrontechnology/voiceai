@@ -29,11 +29,11 @@ def build_lead_lists_service(db_client: Any) -> Any:
 _CAMPAIGN_MEMORY: Any = None
 
 
-def build_campaigns_service(environment: Any) -> Any:
+def build_campaigns_service(environment: Any, db_client: Any) -> Any:
     """Build the campaigns service (spec 0084).
 
-    Memory backend: one process-wide in-memory repository (dev/tests). Any durable backend answers 503
-    until the Mongo adapter lands, so a deployment can never silently keep campaigns in process memory.
+    Memory backend: one process-wide in-memory repository (dev/tests). Mongo backend: durable stores.
+    Any other backend answers 503, so campaigns are never silently kept in process memory.
     """
     global _CAMPAIGN_MEMORY
     from voiceai.modules.campaigns.adapters.memory import (
@@ -52,6 +52,22 @@ def build_campaigns_service(environment: Any) -> Any:
                 MemoryCampaignStore(), MemoryRecipientStore(), MemoryAttemptStore(), MemoryUploadStore()
             )
         repo = _CAMPAIGN_MEMORY
+    elif environment.db_backend == "mongo":
+        from voiceai.modules.campaigns.adapters.mongo import (
+            MongoAttemptStore,
+            MongoCampaignStore,
+            MongoIndexes,
+            MongoRecipientStore,
+            MongoUploadStore,
+        )
+
+        ix = MongoIndexes(db_client)
+        repo = CampaignsRepository(
+            MongoCampaignStore(db_client, ix),
+            MongoRecipientStore(db_client, ix),
+            MongoAttemptStore(db_client, ix),
+            MongoUploadStore(db_client, ix),
+        )
     else:
         gone: Any = UnavailableStore()
         repo = CampaignsRepository(gone, gone, gone, gone)

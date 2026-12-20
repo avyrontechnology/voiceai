@@ -1,0 +1,150 @@
+"""One contract suite for every store adapter: memory always, Mongo via mongomock when installed (or a real URL)."""
+
+from __future__ import annotations
+
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.adapters import memory as M
+from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
+from voiceai.modules.campaigns.ports import UploadSession
+
+NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+RS = C.RecipientStatus
+
+
+def _mongo_db():
+    url = os.environ.get("CAMPAIGN_TEST_MONGO_URL")
+    if url:
+        from motor.motor_asyncio import AsyncIOMotorClient
+
+        return AsyncIOMotorClient(url)["campaigns_contract_test"]
+    extra = os.environ.get("CAMPAIGN_TEST_MONGOMOCK_PATH")
+    if extra:
+        sys.path.insert(0, extra)
+    try:
+        from mongomock_motor import AsyncMongoMockClient
+    except ImportError:
+        pytest.skip("mongomock_motor not installed and CAMPAIGN_TEST_MONGO_URL unset")
+    return AsyncMongoMockClient()["t"]
+
+
+@pytest.fixture(params=["memory", "mongo"])
+async def stores(request):
+    if request.param == "memory":
+        return M.MemoryCampaignStore(), M.MemoryRecipientStore(), M.MemoryAttemptStore(), M.MemoryUploadStore()
+    from voiceai.modules.campaigns.adapters import mongo as G
+
+    db = _mongo_db()
+    for name in await db.list_collection_names():
+        await db.drop_collection(name)
+    G._ENSURED.discard(id(db))
+    ix = G.MongoIndexes(db)
+    return (
+        G.MongoCampaignStore(db, ix),
+        G.MongoRecipientStore(db, ix),
+        G.MongoAttemptStore(db, ix),
+        G.MongoUploadStore(db, ix),
+    )
+
+
+def rec(i: int, campaign: str = "c1", shard: int = 0, phone: str | None = None) -> Recipient:
+    return Recipient(recipient_id=f"r{i}", campaign_id=campaign, phone_e164=phone or f"+9190000{i:05d}", shard=shard)
+
+
+async def test_campaign_store_roundtrip_cas_and_tenant_listing(stores):
+    camps = stores[0]
+    await camps.insert(Campaign(campaign_id="c1", tenant_id="t1", status=C.CampaignStatus.RUNNING))
+    await camps.insert(Campaign(campaign_id="c2", tenant_id="t2"))
+    assert (await camps.get("c1")).tenant_id == "t1" and await camps.get("nope") is None
+    assert [c.campaign_id for c in await camps.list_for_tenant("t1")] == ["c1"]
+    assert [c.campaign_id for c in await camps.list_running()] == ["c1"]
+    assert await camps.cas_status("c1", C.CampaignStatus.RUNNING, C.CampaignStatus.PAUSED)
+    assert not await camps.cas_status("c1", C.CampaignStatus.RUNNING, C.CampaignStatus.STOPPED), (
+        "stale expectation loses"
+    )
+    assert (await camps.get("c1")).status == C.CampaignStatus.PAUSED and (await camps.get("c1")).version == 1
+    await camps.add_event("c1", "u1", "running", "paused")
+
+
+async def test_recipient_dedupe_claim_cas_and_listing(stores):
+    recs = stores[1]
+    assert await recs.add(rec(1), NOW) and await recs.add(rec(2), NOW) and await recs.add(rec(3, shard=1), NOW)
+    assert not await recs.add(rec(9, phone=rec(1).phone_e164), NOW), "same phone in same campaign is a duplicate"
+    assert await recs.add(rec(4, campaign="other", phone=rec(1).phone_e164), NOW), "other campaign may reuse the phone"
+
+    until = NOW + timedelta(seconds=60)
+    claimed = await recs.claim_batch("c1", frozenset({0}), 10, NOW, "tok", until)
+    assert sorted(r.recipient_id for r in claimed) == ["r1", "r2"], "only shards I hold"
+    assert all(r.status == RS.LEASED and r.lease_token == "tok" for r in claimed)
+    assert await recs.claim_batch("c1", frozenset({0}), 10, NOW, "tok2", until) == [], "no double claim"
+    assert await recs.claim_batch("c1", frozenset(), 10, NOW, "tok3", until) == []
+    assert [r.recipient_id for r in await recs.claim_batch("c1", frozenset({1}), 1, NOW, "tok4", until)] == ["r3"]
+
+    assert not await recs.cas("r1", expected=RS.LEASED, token="wrong", new=RS.DIALING)
+    assert not await recs.cas("r1", expected=RS.PENDING, token="tok", new=RS.DIALING)
+    assert await recs.cas("r1", expected=RS.LEASED, token="tok", new=RS.DIALING, attempt_count=1)
+    got = await recs.get("r1")
+    assert got.status == RS.DIALING and got.attempt_count == 1 and got.version == 2
+    assert await recs.count_by_status("c1") == {RS.DIALING: 1, RS.LEASED: 2}
+
+    assert [r.recipient_id for r in await recs.list_page("c1", None, None, 2)] == ["r1", "r2"]
+    assert [r.recipient_id for r in await recs.list_page("c1", None, "r1", 5)] == ["r2", "r3"]
+    assert [r.recipient_id for r in await recs.list_page("c1", RS.DIALING, None, 5)] == ["r1"]
+
+
+async def test_claim_respects_queue_at_and_batch_limit(stores):
+    recs = stores[1]
+    for i in range(5):
+        await recs.add(rec(i), NOW)
+    later = Recipient(recipient_id="rx", campaign_id="c1", phone_e164="+919111111111", shard=0)
+    await recs.add(later, NOW + timedelta(hours=1))
+    got = await recs.claim_batch("c1", frozenset({0}), 3, NOW, "t", NOW + timedelta(seconds=60))
+    assert len(got) == 3 and "rx" not in {r.recipient_id for r in got}
+
+
+async def test_expired_lists_only_past_due_leases(stores):
+    recs = stores[1]
+    await recs.add(rec(1), NOW)
+    await recs.add(rec(2), NOW)
+    await recs.claim_batch("c1", frozenset({0}), 1, NOW, "a", NOW + timedelta(seconds=10))
+    await recs.claim_batch("c1", frozenset({0}), 1, NOW, "b", NOW + timedelta(seconds=100))
+    due = await recs.expired(RS.LEASED, NOW + timedelta(seconds=50), 10)
+    assert [r.lease_token for r in due] == ["a"]
+    assert await recs.expired(RS.DIALING, NOW + timedelta(days=1), 10) == []
+
+
+async def test_attempt_store_unique_cas_and_open_listing(stores):
+    atts = stores[2]
+    a = Attempt(attempt_id="a1", recipient_id="r1", campaign_id="c1")
+    await atts.insert(a)
+    with pytest.raises(ValueError):
+        await atts.insert(Attempt(attempt_id="a1", recipient_id="r2", campaign_id="c1"))
+    assert [x.attempt_id for x in await atts.open_for_recipient("r1")] == ["a1"]
+    assert await atts.cas_state("a1", expected=C.AttemptState.RESERVED, new=C.AttemptState.ACCEPTED, call_id="k")
+    assert not await atts.cas_state("a1", expected=C.AttemptState.RESERVED, new=C.AttemptState.UNKNOWN)
+    assert await atts.open_for_recipient("r1") == []
+
+
+async def test_upload_store_roundtrips_bytes_and_error_tuples(stores):
+    ups = stores[3]
+    s = UploadSession(
+        upload_id="u1",
+        campaign_id="c1",
+        offset=5,
+        tail=b"\xc3",
+        carry="a,b",
+        header=["phone"],
+        line=2,
+        errors=[(3, "invalid phone")],
+    )
+    await ups.create(s)
+    got = await ups.get("u1")
+    assert got == s and await ups.get("zzz") is None
+    got.offset = 9
+    await ups.save(got)
+    assert (await ups.get("u1")).offset == 9

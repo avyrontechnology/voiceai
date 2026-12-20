@@ -50,6 +50,10 @@ class MemoryCampaignStore:
         row = self.rows.get(campaign_id)
         return row.model_copy(deep=True) if row else None
 
+    async def list_running(self) -> list[Campaign]:
+        """Campaigns currently running."""
+        return [c.model_copy(deep=True) for c in self.rows.values() if c.status == CampaignStatus.RUNNING]
+
     async def insert(self, campaign: Campaign) -> None:
         """Insert."""
         self.rows[campaign.campaign_id] = campaign

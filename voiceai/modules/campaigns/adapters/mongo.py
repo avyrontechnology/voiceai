@@ -1,0 +1,268 @@
+"""Mongo stores: every mutation is one atomic `find_one_and_update` / `update_many` (no read-modify-write)."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime
+from typing import Any
+
+from pymongo import ASCENDING
+from pymongo.errors import DuplicateKeyError
+
+from voiceai.database.constants import Collections
+from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
+from voiceai.modules.campaigns.ports import UploadSession
+
+ID = "_id"
+_ENSURED: set[int] = set()  # why: services are per-request; indexes are per database handle
+MAX_LIST = 1000
+
+
+class MongoIndexes:
+    """Creates the module's indexes once per process, before the first operation (never assumed present)."""
+
+    def __init__(self, db: Any) -> None:
+        self._db = db
+        self._done = False
+
+    async def ensure(self) -> None:
+        """Idempotently create every index."""
+        if self._done or id(self._db) in _ENSURED:
+            return
+        recipients = self._db[Collections.CAMPAIGN_RECIPIENTS.value]
+        await recipients.create_index([("campaign_id", ASCENDING), ("phone_e164", ASCENDING)], unique=True)
+        await recipients.create_index(
+            [("campaign_id", ASCENDING), ("shard", ASCENDING), ("queue_at", ASCENDING)],
+            partialFilterExpression={"status": C.RecipientStatus.PENDING.value},
+        )
+        await recipients.create_index([("campaign_id", ASCENDING), ("status", ASCENDING)])
+        await recipients.create_index(
+            [("status", ASCENDING), ("lease_until", ASCENDING)],
+            partialFilterExpression={
+                "status": {"$in": [C.RecipientStatus.LEASED.value, C.RecipientStatus.DIALING.value]}
+            },
+        )
+        attempts = self._db[Collections.CAMPAIGN_ATTEMPTS.value]
+        await attempts.create_index([("attempt_id", ASCENDING)], unique=True)
+        await attempts.create_index([("recipient_id", ASCENDING), ("started_at", ASCENDING)])
+        await self._db[Collections.CAMPAIGNS.value].create_index([("tenant_id", ASCENDING), ("status", ASCENDING)])
+        _ENSURED.add(id(self._db))
+        self._done = True
+
+
+def _doc(model: Any, item_id: str) -> dict[str, Any]:
+    document: dict[str, Any] = model.model_dump(exclude={"id"})
+    document[ID] = item_id
+    return document
+
+
+def _model(model_type: Any, document: dict[str, Any]) -> Any:
+    payload = dict(document)
+    payload["id"] = payload.pop(ID)
+    return model_type.model_validate(payload)
+
+
+class MongoCampaignStore:
+    """Campaigns collection."""
+
+    def __init__(self, db: Any, indexes: MongoIndexes) -> None:
+        self._c = db[Collections.CAMPAIGNS.value]
+        self._events = db[Collections.CAMPAIGN_EVENTS.value]
+        self._ix = indexes
+
+    async def get(self, campaign_id: str) -> Campaign | None:
+        """Active campaign by id."""
+        await self._ix.ensure()
+        doc = await self._c.find_one({ID: campaign_id, "is_active": True})
+        return _model(Campaign, doc) if doc else None
+
+    async def cas_status(self, campaign_id: str, expected: C.CampaignStatus, new: C.CampaignStatus) -> bool:
+        """Move status only if it is still `expected`."""
+        await self._ix.ensure()
+        updated = await self._c.find_one_and_update(
+            {ID: campaign_id, "status": expected.value}, {"$set": {"status": new.value}, "$inc": {"version": 1}}
+        )
+        return updated is not None
+
+    async def list_running(self) -> list[Campaign]:
+        """All running campaigns."""
+        await self._ix.ensure()
+        cursor = self._c.find({"status": C.CampaignStatus.RUNNING.value, "is_active": True}).limit(MAX_LIST)
+        return [_model(Campaign, d) async for d in cursor]
+
+    async def insert(self, campaign: Campaign) -> None:
+        """Store a campaign."""
+        await self._ix.ensure()
+        await self._c.replace_one({ID: campaign.campaign_id}, _doc(campaign, campaign.campaign_id), upsert=True)
+
+    async def list_for_tenant(self, tenant_id: str) -> list[Campaign]:
+        """A tenant's campaigns, oldest first."""
+        await self._ix.ensure()
+        cursor = self._c.find({"tenant_id": tenant_id, "is_active": True}).sort("created_at", ASCENDING).limit(MAX_LIST)
+        return [_model(Campaign, d) async for d in cursor]
+
+    async def add_event(self, campaign_id: str, actor: str | None, old: str, new: str) -> None:
+        """Append one audit row."""
+        await self._events.insert_one(
+            {"campaign_id": campaign_id, "actor": actor, "from": old, "to": new, "at": datetime.utcnow()}  # noqa: DTZ003
+        )
+
+
+class MongoRecipientStore:
+    """Recipients collection."""
+
+    def __init__(self, db: Any, indexes: MongoIndexes) -> None:
+        self._c = db[Collections.CAMPAIGN_RECIPIENTS.value]
+        self._ix = indexes
+
+    async def add(self, recipient: Recipient, now: datetime) -> bool:
+        """Insert unless (campaign, phone) exists; the unique index decides, so uploads cannot double-insert."""
+        await self._ix.ensure()
+        recipient.queue_at = now
+        try:
+            await self._c.insert_one(_doc(recipient, recipient.recipient_id))
+        except DuplicateKeyError:
+            return False
+        return True
+
+    async def claim_batch(
+        self, campaign_id: str, shards: frozenset[int], limit: int, now: datetime, token: str, lease_until: datetime
+    ) -> list[Recipient]:
+        """Batched CAS: pick due ids, flip `pending -> leased` only where still pending, read back only my token."""
+        await self._ix.ensure()
+        if not shards:
+            return []
+        due = (
+            self._c.find(
+                {
+                    "campaign_id": campaign_id,
+                    "status": "pending",
+                    "shard": {"$in": sorted(shards)},
+                    "queue_at": {"$lte": now},
+                },
+                {ID: 1},
+            )
+            .sort("queue_at", ASCENDING)
+            .limit(limit)
+        )
+        ids = [d[ID] async for d in due]
+        if not ids:
+            return []
+        await self._c.update_many(
+            {ID: {"$in": ids}, "status": "pending"},
+            {
+                "$set": {"status": "leased", "lease_token": token, "lease_until": lease_until, "queue_at": None},
+                "$inc": {"version": 1},
+            },
+        )
+        mine = self._c.find({"campaign_id": campaign_id, "status": "leased", "lease_token": token})
+        return [_model(Recipient, d) async for d in mine]
+
+    async def get(self, recipient_id: str) -> Recipient | None:
+        """One recipient."""
+        await self._ix.ensure()
+        doc = await self._c.find_one({ID: recipient_id})
+        return _model(Recipient, doc) if doc else None
+
+    async def cas(
+        self,
+        recipient_id: str,
+        *,
+        expected: C.RecipientStatus,
+        token: str | None,
+        new: C.RecipientStatus,
+        **fields: Any,
+    ) -> bool:
+        """Atomic transition guarded by expected status and (optionally) lease token."""
+        await self._ix.ensure()
+        selector: dict[str, Any] = {ID: recipient_id, "status": expected.value}
+        if token is not None:
+            selector["lease_token"] = token
+        update = {"$set": {"status": new.value, **fields}, "$inc": {"version": 1}}
+        return await self._c.find_one_and_update(selector, update) is not None
+
+    async def expired(self, status: C.RecipientStatus, now: datetime, limit: int) -> list[Recipient]:
+        """Rows in `status` whose lease ran out."""
+        await self._ix.ensure()
+        cursor = self._c.find({"status": status.value, "lease_until": {"$lte": now}}).limit(limit)
+        return [_model(Recipient, d) async for d in cursor]
+
+    async def count_by_status(self, campaign_id: str) -> dict[C.RecipientStatus, int]:
+        """Exact per-status counts (rollups replace this for huge campaigns in a later phase)."""
+        await self._ix.ensure()
+        pipeline = [{"$match": {"campaign_id": campaign_id}}, {"$group": {ID: "$status", "n": {"$sum": 1}}}]
+        return {C.RecipientStatus(d[ID]): d["n"] async for d in self._c.aggregate(pipeline)}
+
+    async def list_page(
+        self, campaign_id: str, status: C.RecipientStatus | None, after: str | None, limit: int
+    ) -> list[Recipient]:
+        """Cursor page ordered by id."""
+        await self._ix.ensure()
+        selector: dict[str, Any] = {"campaign_id": campaign_id}
+        if status is not None:
+            selector["status"] = status.value
+        if after is not None:
+            selector[ID] = {"$gt": after}
+        cursor = self._c.find(selector).sort(ID, ASCENDING).limit(limit)
+        return [_model(Recipient, d) async for d in cursor]
+
+
+class MongoAttemptStore:
+    """Attempts collection."""
+
+    def __init__(self, db: Any, indexes: MongoIndexes) -> None:
+        self._c = db[Collections.CAMPAIGN_ATTEMPTS.value]
+        self._ix = indexes
+
+    async def insert(self, attempt: Attempt) -> None:
+        """Write the attempt row (must precede the carrier call)."""
+        await self._ix.ensure()
+        try:
+            await self._c.insert_one(_doc(attempt, attempt.attempt_id))
+        except DuplicateKeyError as exc:
+            raise ValueError("duplicate attempt_id") from exc
+
+    async def cas_state(self, attempt_id: str, *, expected: C.AttemptState, new: C.AttemptState, **fields: Any) -> bool:
+        """Atomic state change."""
+        await self._ix.ensure()
+        updated = await self._c.find_one_and_update(
+            {ID: attempt_id, "state": expected.value}, {"$set": {"state": new.value, **fields}}
+        )
+        return updated is not None
+
+    async def open_for_recipient(self, recipient_id: str) -> list[Attempt]:
+        """Attempts still `reserved` for a recipient."""
+        await self._ix.ensure()
+        cursor = self._c.find({"recipient_id": recipient_id, "state": C.AttemptState.RESERVED.value})
+        return [_model(Attempt, d) async for d in cursor]
+
+
+class MongoUploadStore:
+    """Upload checkpoints."""
+
+    def __init__(self, db: Any, indexes: MongoIndexes) -> None:
+        self._c = db[Collections.CAMPAIGN_UPLOADS.value]
+        self._ix = indexes
+
+    async def create(self, session: UploadSession) -> None:
+        """Store a new session."""
+        await self.save(session)
+
+    async def get(self, upload_id: str) -> UploadSession | None:
+        """Read a session."""
+        await self._ix.ensure()
+        doc = await self._c.find_one({ID: upload_id})
+        if not doc:
+            return None
+        doc.pop(ID)
+        doc["errors"] = [tuple(e) for e in doc.get("errors") or []]
+        return UploadSession(**doc)
+
+    async def save(self, session: UploadSession) -> None:
+        """Checkpoint a session."""
+        await self._ix.ensure()
+        document = asdict(session)
+        document[ID] = document.pop("upload_id")
+        document["upload_id"] = session.upload_id
+        await self._c.replace_one({ID: session.upload_id}, {k: v for k, v in document.items()}, upsert=True)

@@ -116,6 +116,11 @@ class Environment(BaseModel):
     #: Campaigns v2 per-partner flag (spec 0084): comma-separated tenant ids that may use
     #: `/api/v1/campaigns`; `*` enables everyone. Empty (default) keeps the surface invisible (404).
     campaigns_v2_tenants: str = ""
+    #: Campaign worker (spec 0084): rows claimed per tick, idle poll interval, and dial provider.
+    #: Only `fake` exists until spec 0085 adds the Talko `external_ref`; the worker refuses anything else.
+    campaign_claim_batch: int = 200
+    campaign_poll_seconds: float = 1.0
+    campaign_dial_provider: str = "fake"
     db_backend: Literal["memory", "mongo"] = DB_BACKEND_MEMORY
     db_url: str = ""
     #: Preferred MongoDB connection string (Atlas `mongodb+srv://...`). Wins over `db_url`
