@@ -1,0 +1,148 @@
+"""HTTP surface for campaigns: wiring only (AGENTS.md rule 1f).
+
+No deferred annotations: dependency_injector's @inject needs live annotation objects.
+"""
+
+from typing import Annotated
+
+from dependency_injector.wiring import Provide, inject
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse
+
+from voiceai.common.constants import HTTP_CREATED
+from voiceai.common.errors import AppError
+from voiceai.common.responses import error_response, success_response
+from voiceai.core.container import VoiceAIContainer
+from voiceai.modules.auth import SESSION_COOKIE, AuthService, Principal, ensure_permitted, request_principal
+from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.schemas import CampaignCreate
+from voiceai.modules.campaigns.service import CampaignsService
+
+__all__ = ["router"]
+
+router = APIRouter(tags=[C.CAMPAIGNS_TAG])
+
+ServiceDep = Annotated[CampaignsService, Depends(Provide[VoiceAIContainer.campaigns_service])]
+AuthServiceDep = Annotated[AuthService, Depends(Provide[VoiceAIContainer.auth_service])]
+
+
+async def _require_scope(request: Request, auth: AuthService, scope: str) -> Principal:
+    """Gate the caller on a scope; the principal's tenant is the only tenant ever used."""
+    principal = request_principal(request) or await auth.authenticate(
+        request.cookies.get(SESSION_COOKIE), request.headers.get(C.AUTHORIZATION_HEADER, "")
+    )
+    ensure_permitted(principal.has_scope(scope), C.SCOPE_REQUIRED_TEMPLATE.format(scope=scope))
+    return principal
+
+
+@router.post(C.CAMPAIGNS_PATH, status_code=HTTP_CREATED)
+@inject
+async def create_campaign(
+    body: CampaignCreate, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Create a draft campaign (`platform:write`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response(await service.create(body, p.tenant_id, p.user_id), status_code=HTTP_CREATED)
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.get(C.CAMPAIGNS_PATH)
+@inject
+async def list_campaigns(request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:
+    """List this tenant's campaigns (`platform:read`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
+    try:
+        return success_response(await service.list_campaigns(p.tenant_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.get(C.CAMPAIGN_ITEM_PATH)
+@inject
+async def read_campaign(campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:
+    """Read one campaign (`platform:read`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
+    try:
+        return success_response(await service.get(campaign_id, p.tenant_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.post(C.UPLOADS_PATH, status_code=HTTP_CREATED)
+@inject
+async def start_upload(campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:
+    """Open a resumable recipient upload (`platform:write`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        view = await service.start_upload(campaign_id, p.tenant_id)
+        return success_response(view.model_dump(), status_code=HTTP_CREATED)
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.put(C.UPLOAD_ITEM_PATH)
+@inject
+async def append_chunk(
+    campaign_id: str,
+    upload_id: str,
+    request: Request,
+    auth: AuthServiceDep,
+    service: ServiceDep,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> JSONResponse:
+    """Append raw CSV bytes at `offset` (`platform:write`); replays of an applied offset are no-ops."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        data = await request.body()
+        return success_response(
+            (await service.append_chunk(campaign_id, upload_id, offset, data, p.tenant_id)).model_dump()
+        )
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.post(C.UPLOAD_COMPLETE_PATH)
+@inject
+async def complete_upload(
+    campaign_id: str, upload_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Finish an upload (`platform:write`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response((await service.complete_upload(campaign_id, upload_id, p.tenant_id)).model_dump())
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.get(C.RECIPIENTS_PATH)
+@inject
+async def list_recipients(
+    campaign_id: str,
+    request: Request,
+    auth: AuthServiceDep,
+    service: ServiceDep,
+    status: str | None = None,
+    after: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> JSONResponse:
+    """Cursor page of recipients (`platform:read`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
+    try:
+        return success_response(await service.list_recipients(campaign_id, p.tenant_id, status, after, limit))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.post(C.ACTION_PATH)
+@inject
+async def campaign_action(
+    campaign_id: str, action: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """start|pause|resume|stop (`platform:write`); illegal transitions answer 409."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response(await service.act(campaign_id, action, p.tenant_id, p.user_id))
+    except AppError as exc:
+        return error_response(exc)

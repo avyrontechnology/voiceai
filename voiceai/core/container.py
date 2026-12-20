@@ -13,7 +13,7 @@ from voiceai.common.datetime_utils import utc_now
 from voiceai.common.logger import configure_logging, get_logger
 from voiceai.common.security import redact_secrets
 from voiceai.common.tenancy import current_tenant
-from voiceai.core.container_extras import build_lead_lists_service, build_widget_service
+from voiceai.core.container_extras import build_campaigns_service, build_lead_lists_service, build_widget_service
 from voiceai.core.container_orchestration import build_orchestration_service
 from voiceai.core.db import create_db
 from voiceai.core.environment import Environment, get_environment
@@ -1391,6 +1391,7 @@ class VoiceAIContainer(containers.DeclarativeContainer):
         _build_chat_service, db_client, agent_definitions, tools_service, tool_executor, orchestration_service, environment
     )
     lead_lists_service = providers.Factory(build_lead_lists_service, db_client)
+    campaigns_service = providers.Factory(build_campaigns_service, environment)
     widget_service = providers.Factory(build_widget_service, db_client, agent_definitions)
 
     # Voice Module
@@ -1489,6 +1490,7 @@ def build_container(env: Environment | None = None) -> VoiceAIContainer:
             "voiceai.modules.automation.controller",
             "voiceai.modules.executions.controller",
             "voiceai.modules.lead_lists.controller",
+            "voiceai.modules.campaigns.controller",
             "voiceai.modules.widget.controller",
             "voiceai.modules.orchestration.controller",
         ]

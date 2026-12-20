@@ -1,0 +1,22 @@
+"""Mapping helpers: models into wire shapes."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from voiceai.modules.campaigns.models import Campaign, Recipient
+from voiceai.modules.campaigns.schemas import CampaignView, RecipientView
+
+
+def wire_campaign(
+    campaign: Campaign, counts: dict[str, int] | None = None, eta: dict[str, float] | None = None
+) -> dict[str, Any]:  # why: wire payloads are JSON-shaped
+    """Shape one campaign for a response."""
+    view = CampaignView.model_validate(campaign)
+    view.counts, view.eta = counts or {}, eta
+    return view.model_dump(mode="json")
+
+
+def wire_recipient(recipient: Recipient) -> dict[str, Any]:  # why: wire payloads are JSON-shaped
+    """Shape one recipient for a response."""
+    return RecipientView.model_validate(recipient).model_dump(mode="json")

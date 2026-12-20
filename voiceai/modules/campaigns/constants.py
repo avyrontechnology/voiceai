@@ -58,3 +58,28 @@ class AttemptState(str, Enum):
     ACCEPTED = "accepted"
     FAILED = "failed"
     UNKNOWN = "unknown"
+
+
+CAMPAIGNS_TAG = "campaigns"
+CAMPAIGNS_PATH = "/campaigns"
+CAMPAIGN_ITEM_PATH = "/campaigns/{campaign_id}"
+RECIPIENTS_PATH = "/campaigns/{campaign_id}/recipients"
+UPLOADS_PATH = "/campaigns/{campaign_id}/recipients/uploads"
+UPLOAD_ITEM_PATH = "/campaigns/{campaign_id}/recipients/uploads/{upload_id}"
+UPLOAD_COMPLETE_PATH = "/campaigns/{campaign_id}/recipients/uploads/{upload_id}/complete"
+ACTION_PATH = "/campaigns/{campaign_id}/{action}"
+SCOPE_PLATFORM_READ = "platform:read"
+SCOPE_PLATFORM_WRITE = "platform:write"
+SCOPE_REQUIRED_TEMPLATE = "Requires scope {scope}"
+AUTHORIZATION_HEADER = "Authorization"
+WILDCARD = "*"
+MAX_CHUNK_BYTES = 8 * 1024 * 1024
+MAX_RECIPIENTS_PER_CAMPAIGN = 50_000_000
+MAX_SHARDS = 1024
+MAX_CONCURRENCY = 10_000
+MAX_NAME_LENGTH = 200
+UTF8_TAIL_BYTES = 3
+ACTIONS = ("start", "pause", "resume", "stop")
+NOT_FOUND_MESSAGE = "Campaign not found"
+DISABLED_MESSAGE = "Not found"
+UNAVAILABLE_MESSAGE = "Campaign storage is not available on this deployment yet"

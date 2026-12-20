@@ -1,0 +1,156 @@
+"""Campaigns runtime: lifecycle, resumable recipient upload, listing (spec 0084). No HTTP types."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from voiceai.common.logger import get_logger
+from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.core.ingest import parse_chunk
+from voiceai.modules.campaigns.core.scheduler import estimate_eta
+from voiceai.modules.campaigns.errors import CampaignConflictError, CampaignInvalidError, CampaignNotFoundError
+from voiceai.modules.campaigns.exceptions import ensure_campaign_found
+from voiceai.modules.campaigns.helpers import wire_campaign, wire_recipient
+from voiceai.modules.campaigns.models import Campaign
+from voiceai.modules.campaigns.ports import Clock, IdGenerator, UploadSession
+from voiceai.modules.campaigns.repository import CampaignsRepository
+from voiceai.modules.campaigns.schemas import CampaignCreate, ChunkResult, UploadComplete, UploadView
+from voiceai.modules.campaigns.static_methods import action_target, split_complete_utf8, tenant_allowed
+from voiceai.modules.campaigns.utils import new_campaign, new_recipient
+
+__all__ = ["CampaignsService"]
+
+logger: logging.Logger = get_logger(C.MODULE_NAME)
+AVG_ATTEMPT_SECONDS = 40.0
+
+
+class CampaignsService:
+    """Business rules for campaigns. The flag gate fails closed with the same 404 as an unknown id."""
+
+    def __init__(self, repo: CampaignsRepository, clock: Clock, ids: IdGenerator, enabled_tenants: str) -> None:
+        self._repo, self._clock, self._ids, self._enabled = repo, clock, ids, enabled_tenants
+
+    def _gate(self, tenant_id: str) -> None:
+        if not tenant_allowed(self._enabled, tenant_id):
+            raise CampaignNotFoundError(C.DISABLED_MESSAGE)
+
+    async def _own(self, campaign_id: str, tenant_id: str) -> Campaign:
+        self._gate(tenant_id)
+        return ensure_campaign_found(await self._repo.campaigns.get(campaign_id), campaign_id, tenant_id)
+
+    async def _view(self, campaign: Campaign) -> dict[str, Any]:  # why: wire payloads are JSON-shaped
+        counts = {k.value: v for k, v in (await self._repo.recipients.count_by_status(campaign.campaign_id)).items()}
+        pending = counts.get(C.RecipientStatus.PENDING.value, 0) + counts.get(C.RecipientStatus.LEASED.value, 0)
+        eta = estimate_eta(pending, campaign.max_concurrency, AVG_ATTEMPT_SECONDS) if pending else None
+        return wire_campaign(campaign, counts, eta)
+
+    async def create(self, body: CampaignCreate, tenant_id: str, user_id: str | None) -> dict[str, Any]:
+        """Create a draft campaign."""
+        self._gate(tenant_id)
+        campaign = new_campaign(body, tenant_id, user_id, self._ids)
+        await self._repo.campaigns.insert(campaign)
+        logger.info("campaign created", extra={"campaign_id": campaign.campaign_id})
+        return await self._view(campaign)
+
+    async def get(self, campaign_id: str, tenant_id: str) -> dict[str, Any]:
+        """Read one campaign with live counters and ETA."""
+        return await self._view(await self._own(campaign_id, tenant_id))
+
+    async def list_campaigns(self, tenant_id: str) -> list[dict[str, Any]]:
+        """List this tenant's campaigns."""
+        self._gate(tenant_id)
+        return [await self._view(c) for c in await self._repo.campaigns.list_for_tenant(tenant_id)]
+
+    async def act(self, campaign_id: str, action: str, tenant_id: str, user_id: str | None) -> dict[str, Any]:
+        """start|pause|resume|stop as one compare-and-set; anything illegal is a 409."""
+        if action not in C.ACTIONS:
+            raise CampaignInvalidError("Unknown action", details={"action": action})
+        campaign = await self._own(campaign_id, tenant_id)
+        sources, target = action_target(action)
+        if campaign.status not in sources:
+            raise CampaignConflictError(
+                "Illegal transition", details={"from": campaign.status.value, "to": target.value}
+            )
+        if action == "start" and not any(await self._repo.recipients.count_by_status(campaign_id)):
+            raise CampaignInvalidError("Campaign has no recipients")
+        if not await self._repo.campaigns.cas_status(campaign_id, campaign.status, target):
+            raise CampaignConflictError("Campaign changed concurrently; retry")
+        await self._repo.campaigns.add_event(campaign_id, user_id, campaign.status.value, target.value)
+        return await self.get(campaign_id, tenant_id)
+
+    async def start_upload(self, campaign_id: str, tenant_id: str) -> UploadView:
+        """Open a resumable upload session."""
+        await self._own(campaign_id, tenant_id)
+        session = UploadSession(upload_id=self._ids.new_id(), campaign_id=campaign_id, errors=[])
+        await self._repo.uploads.create(session)
+        return UploadView(upload_id=session.upload_id)
+
+    async def _session(self, campaign_id: str, upload_id: str, tenant_id: str) -> tuple[Campaign, UploadSession]:
+        campaign = await self._own(campaign_id, tenant_id)
+        session = await self._repo.uploads.get(upload_id)
+        if session is None or session.campaign_id != campaign_id:
+            raise CampaignNotFoundError(C.NOT_FOUND_MESSAGE)
+        return campaign, session
+
+    @staticmethod
+    def _result(s: UploadSession) -> ChunkResult:
+        return ChunkResult(
+            upload_id=s.upload_id, offset=s.offset, accepted=s.accepted, duplicates=s.duplicates, invalid=s.invalid
+        )
+
+    async def append_chunk(
+        self, campaign_id: str, upload_id: str, offset: int, data: bytes, tenant_id: str
+    ) -> ChunkResult:
+        """Append bytes at `offset`. Replaying an applied offset is a no-op; a gap is a 409."""
+        campaign, s = await self._session(campaign_id, upload_id, tenant_id)
+        if s.done:
+            raise CampaignConflictError("Upload already completed")
+        if len(data) > C.MAX_CHUNK_BYTES:
+            raise CampaignInvalidError("Chunk too large")
+        if offset < s.offset:
+            return self._result(s)
+        if offset > s.offset:
+            raise CampaignConflictError("Chunk offset gap", details={"expected_offset": s.offset})
+        await self._ingest(campaign, s, data, final=False)
+        s.offset += len(data)
+        await self._repo.uploads.save(s)
+        return self._result(s)
+
+    async def complete_upload(self, campaign_id: str, upload_id: str, tenant_id: str) -> UploadComplete:
+        """Flush the unfinished last line and close the session (idempotent)."""
+        campaign, s = await self._session(campaign_id, upload_id, tenant_id)
+        if not s.done:
+            await self._ingest(campaign, s, b"", final=True)
+            s.done = True
+            await self._repo.uploads.save(s)
+        return UploadComplete(**self._result(s).model_dump(), errors=list(s.errors or []))
+
+    async def _ingest(self, campaign: Campaign, s: UploadSession, data: bytes, *, final: bool) -> None:
+        text, s.tail = split_complete_utf8(s.tail + data)
+        if final and s.tail:
+            raise CampaignInvalidError("Upload ends inside a UTF-8 character")
+        parsed = parse_chunk(s.carry + text, s.header, s.line, final=final)
+        s.carry, s.header, s.line = parsed.carry, parsed.header, parsed.next_line
+        s.invalid += len(parsed.errors)
+        s.errors = ((s.errors or []) + parsed.errors)[: C.MAX_ERROR_ROWS]
+        total = sum((await self._repo.recipients.count_by_status(campaign.campaign_id)).values())
+        for phone, variables in parsed.rows:
+            if total >= C.MAX_RECIPIENTS_PER_CAMPAIGN:
+                raise CampaignInvalidError("Campaign recipient limit reached")
+            if await self._repo.recipients.add(new_recipient(campaign, phone, variables, self._ids), self._clock.now()):
+                s.accepted, total = s.accepted + 1, total + 1
+            else:
+                s.duplicates += 1
+
+    async def list_recipients(
+        self, campaign_id: str, tenant_id: str, status: str | None, after: str | None, limit: int
+    ) -> list[dict[str, Any]]:  # why: wire payloads are JSON-shaped
+        """Cursor page of recipients, optionally filtered by status."""
+        await self._own(campaign_id, tenant_id)
+        try:
+            wanted = C.RecipientStatus(status) if status else None
+        except ValueError as exc:
+            raise CampaignInvalidError("Unknown status filter") from exc
+        rows = await self._repo.recipients.list_page(campaign_id, wanted, after, min(max(limit, 1), 500))
+        return [wire_recipient(r) for r in rows]

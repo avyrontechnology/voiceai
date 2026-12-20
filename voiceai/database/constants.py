@@ -100,6 +100,13 @@ class Collections(str, Enum):
     #: one row per lead. New collections, no migration.
     LEAD_LISTS = "lead_lists"
     CAMPAIGN_LEADS = "campaign_leads"
+    #: Campaigns v2 (campaigns module, spec 0084): campaigns, per-recipient rows,
+    #: dial attempts, append-only audit events and resumable upload sessions.
+    CAMPAIGNS = "campaigns"
+    CAMPAIGN_RECIPIENTS = "campaign_recipients"
+    CAMPAIGN_ATTEMPTS = "campaign_attempts"
+    CAMPAIGN_EVENTS = "campaign_events"
+    CAMPAIGN_UPLOADS = "campaign_uploads"
     #: One row per agent with an embeddable widget enabled (widget module,
     #: spec 0038 Phase D follow-on). New collection, no migration.
     AGENT_WIDGET_SECRETS = "agent_widget_secrets"

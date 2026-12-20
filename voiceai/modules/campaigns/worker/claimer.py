@@ -20,6 +20,7 @@ class Claimer:
 
     @staticmethod
     def key(campaign_id: str, shard: int) -> str:
+        """Lease key for one campaign shard."""
         return f"campaign:{campaign_id}:shard:{shard}"
 
     async def refresh(self, campaign_id: str, shards: int) -> frozenset[int]:

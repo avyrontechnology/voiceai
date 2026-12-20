@@ -15,7 +15,6 @@ from voiceai.modules.campaigns.ports import (
     CompliancePolicy,
     DialAccepted,
     DialProvider,
-    DialRejected,
     IdGenerator,
     RecipientStore,
 )
@@ -104,7 +103,6 @@ class Dialer:
                 call_id=result.call_id,
             )
             return "dialed"
-        assert isinstance(result, DialRejected)
         await self._finish(
             attempt, recipient, C.AttemptState.FAILED, C.RecipientStatus.FAILED, token, reason=result.reason
         )

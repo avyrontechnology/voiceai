@@ -113,6 +113,9 @@ class Environment(BaseModel):
     #: in every real deployment. Empty falls back to this API's own origin,
     #: which is wrong for a snippet an operator will paste verbatim.
     widget_embed_base_url: str = ""
+    #: Campaigns v2 per-partner flag (spec 0084): comma-separated tenant ids that may use
+    #: `/api/v1/campaigns`; `*` enables everyone. Empty (default) keeps the surface invisible (404).
+    campaigns_v2_tenants: str = ""
     db_backend: Literal["memory", "mongo"] = DB_BACKEND_MEMORY
     db_url: str = ""
     #: Preferred MongoDB connection string (Atlas `mongodb+srv://...`). Wins over `db_url`

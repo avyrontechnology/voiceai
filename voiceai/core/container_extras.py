@@ -26,6 +26,38 @@ def build_lead_lists_service(db_client: Any) -> Any:
     return LeadListsService(LeadListsRepository(lists_view, leads_view))
 
 
+_CAMPAIGN_MEMORY: Any = None
+
+
+def build_campaigns_service(environment: Any) -> Any:
+    """Build the campaigns service (spec 0084).
+
+    Memory backend: one process-wide in-memory repository (dev/tests). Any durable backend answers 503
+    until the Mongo adapter lands, so a deployment can never silently keep campaigns in process memory.
+    """
+    global _CAMPAIGN_MEMORY
+    from voiceai.modules.campaigns.adapters.memory import (
+        MemoryAttemptStore,
+        MemoryCampaignStore,
+        MemoryRecipientStore,
+        MemoryUploadStore,
+    )
+    from voiceai.modules.campaigns.adapters.system import SystemClock, UnavailableStore, UuidIds
+    from voiceai.modules.campaigns.repository import CampaignsRepository
+    from voiceai.modules.campaigns.service import CampaignsService
+
+    if environment.db_backend == "memory":
+        if _CAMPAIGN_MEMORY is None:
+            _CAMPAIGN_MEMORY = CampaignsRepository(
+                MemoryCampaignStore(), MemoryRecipientStore(), MemoryAttemptStore(), MemoryUploadStore()
+            )
+        repo = _CAMPAIGN_MEMORY
+    else:
+        gone: Any = UnavailableStore()
+        repo = CampaignsRepository(gone, gone, gone, gone)
+    return CampaignsService(repo, SystemClock(), UuidIds(), environment.campaigns_v2_tenants)
+
+
 def build_widget_service(db_client: Any, definitions: Any) -> Any:
     """Build the widget service: `_scoped_collection`'s admin view plus a raw hash-lookup view.
 

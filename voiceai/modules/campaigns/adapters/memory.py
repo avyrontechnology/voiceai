@@ -8,7 +8,7 @@ from typing import Any
 
 from voiceai.modules.campaigns.constants import AttemptState, CampaignStatus, RecipientStatus
 from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
-from voiceai.modules.campaigns.ports import DialAccepted, DialRejected, DialResult
+from voiceai.modules.campaigns.ports import DialAccepted, DialRejected, DialResult, UploadSession
 
 
 class ManualClock:
@@ -18,9 +18,11 @@ class ManualClock:
         self._now = start or datetime(2026, 1, 1, tzinfo=timezone.utc)
 
     def now(self) -> datetime:
+        """Now."""
         return self._now
 
     def advance(self, seconds: float) -> None:
+        """Advance."""
         self._now += timedelta(seconds=seconds)
 
 
@@ -32,6 +34,7 @@ class SequentialIds:
         self._prefix = prefix
 
     def new_id(self) -> str:
+        """New id."""
         return f"{self._prefix}-{next(self._n)}"
 
 
@@ -40,12 +43,27 @@ class MemoryCampaignStore:
 
     def __init__(self) -> None:
         self.rows: dict[str, Campaign] = {}
+        self.events: list[tuple[str, str | None, str, str]] = []
 
     async def get(self, campaign_id: str) -> Campaign | None:
+        """Get."""
         row = self.rows.get(campaign_id)
         return row.model_copy(deep=True) if row else None
 
+    async def insert(self, campaign: Campaign) -> None:
+        """Insert."""
+        self.rows[campaign.campaign_id] = campaign
+
+    async def list_for_tenant(self, tenant_id: str) -> list[Campaign]:
+        """List for tenant."""
+        return [c.model_copy(deep=True) for c in self.rows.values() if c.tenant_id == tenant_id]
+
+    async def add_event(self, campaign_id: str, actor: str | None, old: str, new: str) -> None:
+        """Add event."""
+        self.events.append((campaign_id, actor, old, new))
+
     async def cas_status(self, campaign_id: str, expected: CampaignStatus, new: CampaignStatus) -> bool:
+        """Cas status."""
         row = self.rows.get(campaign_id)
         if row is None or row.status != expected:
             return False
@@ -72,6 +90,7 @@ class MemoryRecipientStore:
     async def claim_batch(
         self, campaign_id: str, shards: frozenset[int], limit: int, now: datetime, token: str, lease_until: datetime
     ) -> list[Recipient]:
+        """Claim batch."""
         due = [
             r
             for r in self.rows.values()
@@ -89,12 +108,14 @@ class MemoryRecipientStore:
         return [r.model_copy(deep=True) for r in won]
 
     async def get(self, recipient_id: str) -> Recipient | None:
+        """Get."""
         row = self.rows.get(recipient_id)
         return row.model_copy(deep=True) if row else None
 
     async def cas(
         self, recipient_id: str, *, expected: RecipientStatus, token: str | None, new: RecipientStatus, **fields: Any
     ) -> bool:
+        """Cas."""
         row = self.rows.get(recipient_id)
         if row is None or row.status != expected or (token is not None and row.lease_token != token):
             return False
@@ -104,10 +125,23 @@ class MemoryRecipientStore:
         return True
 
     async def expired(self, status: RecipientStatus, now: datetime, limit: int) -> list[Recipient]:
+        """Expired."""
         rows = [r for r in self.rows.values() if r.status == status and r.lease_until and r.lease_until <= now]
         return [r.model_copy(deep=True) for r in rows[:limit]]
 
+    async def list_page(
+        self, campaign_id: str, status: RecipientStatus | None, after: str | None, limit: int
+    ) -> list[Recipient]:
+        """List page."""
+        rows = sorted(
+            (r for r in self.rows.values() if r.campaign_id == campaign_id and (status is None or r.status == status)),
+            key=lambda r: r.recipient_id,
+        )
+        rows = [r for r in rows if after is None or r.recipient_id > after]
+        return [r.model_copy(deep=True) for r in rows[:limit]]
+
     async def count_by_status(self, campaign_id: str) -> dict[RecipientStatus, int]:
+        """Count by status."""
         counts: dict[RecipientStatus, int] = {}
         for r in self.rows.values():
             if r.campaign_id == campaign_id:
@@ -122,11 +156,13 @@ class MemoryAttemptStore:
         self.rows: dict[str, Attempt] = {}
 
     async def insert(self, attempt: Attempt) -> None:
+        """Insert."""
         if attempt.attempt_id in self.rows:
             raise ValueError("duplicate attempt_id")
         self.rows[attempt.attempt_id] = attempt
 
     async def cas_state(self, attempt_id: str, *, expected: AttemptState, new: AttemptState, **fields: Any) -> bool:
+        """Cas state."""
         row = self.rows.get(attempt_id)
         if row is None or row.state != expected:
             return False
@@ -136,6 +172,7 @@ class MemoryAttemptStore:
         return True
 
     async def open_for_recipient(self, recipient_id: str) -> list[Attempt]:
+        """Open for recipient."""
         return [a for a in self.rows.values() if a.recipient_id == recipient_id and a.state == AttemptState.RESERVED]
 
 
@@ -148,6 +185,7 @@ class MemoryLeaseStore:
         self._fence = itertools.count(1)
 
     async def acquire(self, key: str, owner: str, ttl_seconds: int) -> int | None:
+        """Acquire."""
         held = self._held.get(key)
         if held and held[2] > self._clock.now() and held[0] != owner:
             return None
@@ -156,6 +194,7 @@ class MemoryLeaseStore:
         return token
 
     async def renew(self, key: str, owner: str, token: int, ttl_seconds: int) -> bool:
+        """Renew."""
         held = self._held.get(key)
         if not held or held[0] != owner or held[1] != token or held[2] <= self._clock.now():
             return False
@@ -163,6 +202,7 @@ class MemoryLeaseStore:
         return True
 
     async def release(self, key: str, owner: str, token: int) -> None:
+        """Release."""
         held = self._held.get(key)
         if held and held[0] == owner and held[1] == token:
             del self._held[key]
@@ -172,9 +212,11 @@ class AllowAll:
     """Phase-1 stubs for `BillingPort` and `CompliancePolicy`."""
 
     async def can_afford(self, campaign: Campaign) -> bool:
+        """Can afford."""
         return True
 
     async def allows(self, campaign: Campaign, recipient: Recipient, now: datetime) -> bool:
+        """Allows."""
         return True
 
 
@@ -187,9 +229,29 @@ class FakeTrunk:
         self.explode: set[str] = set()
 
     async def place_call(self, *, to_e164: str, from_did: str | None, external_ref: str, agent_id: str) -> DialResult:
+        """Place call."""
         self.calls.append(external_ref)
         if to_e164 in self.explode:
             raise TimeoutError("carrier did not answer")
         if to_e164 in self.reject:
             return DialRejected("busy_rejected")
         return DialAccepted(call_id=f"call-{external_ref}")
+
+
+class MemoryUploadStore:
+    """Upload checkpoints in memory."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, UploadSession] = {}
+
+    async def create(self, session: UploadSession) -> None:
+        """Create."""
+        self.rows[session.upload_id] = session
+
+    async def get(self, upload_id: str) -> UploadSession | None:
+        """Get."""
+        return self.rows.get(upload_id)
+
+    async def save(self, session: UploadSession) -> None:
+        """Save."""
+        self.rows[session.upload_id] = session

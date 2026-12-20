@@ -1,0 +1,157 @@
+"""Campaign endpoints over the real app factory: lifecycle, resumable upload, flag gate, tenant isolation."""
+
+from __future__ import annotations
+
+from dependency_injector import providers
+from httpx import ASGITransport, AsyncClient
+
+from voiceai.core.app_factory import create_app
+from voiceai.core.container import build_container
+from voiceai.core.environment import Environment
+from voiceai.modules import campaigns as campaigns_module
+from voiceai.modules.auth import Principal
+from voiceai.modules.lead_lists.tests.test_controller import _Auth
+
+P = "/api/v1/campaigns"
+CSV = "phone,name\n9876543210,Asha\nbad,Raj\n9876543210,Dup\n+14155550123,=Evil\n"
+BODY = {"name": "Diwali", "agent_id": "agent-1"}
+
+
+def client(tenant: str = "acme", role: str | None = "owner", flag: str = "acme,beta") -> AsyncClient:
+    env = Environment(campaigns_v2_tenants=flag)
+    container = build_container(env)
+    principal = (
+        None if role is None else Principal(user_id="u1", email="u@x.io", org_id=tenant, tenant_id=tenant, role=role)
+    )
+    container.auth_service.override(providers.Object(_Auth(principal)))
+    app = create_app(env=env, container=container, modules=[campaigns_module.MODULE])
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://campaigns.test")
+
+
+async def make(c: AsyncClient) -> str:  # noqa: D103
+    r = await c.post(P, json=BODY)
+    assert r.status_code == 201, r.text
+    return str(r.json()["data"]["campaign_id"])
+
+
+async def upload(c: AsyncClient, cid: str, text: str = CSV, step: int = 11) -> dict:
+    uid = (await c.post(f"{P}/{cid}/recipients/uploads")).json()["data"]["upload_id"]
+    raw, off = text.encode(), 0
+    while off < len(raw):
+        part = raw[off : off + step]
+        r = await c.put(f"{P}/{cid}/recipients/uploads/{uid}?offset={off}", content=part)
+        assert r.status_code == 200, r.text
+        off += len(part)
+    done = await c.post(f"{P}/{cid}/recipients/uploads/{uid}/complete")
+    assert done.status_code == 200, done.text
+    return dict(done.json()["data"])
+
+
+async def test_flag_off_is_an_opaque_404():
+    r = await client(flag="").post(P, json=BODY)
+    assert r.status_code == 404
+    assert (await client(flag="other").get(P)).status_code == 404
+
+
+async def test_wildcard_flag_enables_everyone():
+    assert (await client(flag="*").post(P, json=BODY)).status_code == 201
+
+
+async def test_full_round_trip_with_resumable_chunks():
+    c = client()
+    cid = await make(c)
+    done = await upload(c, cid)
+    assert (done["accepted"], done["duplicates"], done["invalid"]) == (2, 1, 1)
+    assert done["errors"] == [[3, "invalid phone"]]
+
+    rows = (await c.get(f"{P}/{cid}/recipients")).json()["data"]
+    assert sorted(r["phone_e164"] for r in rows) == ["+14155550123", "+919876543210"]
+    assert (await c.get(f"{P}/{cid}/recipients?status=failed")).json()["data"] == []
+    after = (await c.get(f"{P}/{cid}/recipients?limit=1&after={rows[0]['recipient_id']}")).json()["data"]
+    assert len(after) == 1 and after[0]["recipient_id"] != rows[0]["recipient_id"]
+
+    seen = {}
+    for action, want in [("start", "running"), ("pause", "paused"), ("resume", "running"), ("stop", "stopped")]:
+        r = await c.post(f"{P}/{cid}/{action}")
+        assert r.status_code == 200, r.text
+        seen[action] = r.json()["data"]["status"]
+        assert seen[action] == want
+    detail = (await c.get(f"{P}/{cid}")).json()["data"]
+    assert detail["counts"] == {"pending": 2}
+    assert (await c.post(f"{P}/{cid}/start")).status_code == 409, "stopped is terminal"
+    assert any(x["campaign_id"] == cid for x in (await c.get(P)).json()["data"])
+
+
+async def test_chunk_replay_is_idempotent_and_gap_is_409():
+    c = client()
+    cid = await make(c)
+    uid = (await c.post(f"{P}/{cid}/recipients/uploads")).json()["data"]["upload_id"]
+    url = f"{P}/{cid}/recipients/uploads/{uid}"
+    head = b"phone\n9876543210\n"
+    first = await c.put(f"{url}?offset=0", content=head)
+    again = await c.put(f"{url}?offset=0", content=head)
+    assert first.json()["data"] == again.json()["data"] and first.json()["data"]["accepted"] == 1
+    assert (await c.put(f"{url}?offset=999", content=b"x")).status_code == 409
+    done = await c.post(f"{url}/complete")
+    assert done.json()["data"]["accepted"] == 1
+    assert (await c.post(f"{url}/complete")).json()["data"]["accepted"] == 1
+    assert (await c.put(f"{url}?offset={len(head)}", content=b"x")).status_code == 409
+
+
+async def test_multibyte_character_split_across_chunks():
+    c = client()
+    cid = await make(c)
+    done = await upload(c, cid, "phone,name\n9876543210,Zoë\n", step=1)
+    assert done["accepted"] == 1
+
+
+async def test_start_without_recipients_is_400_and_illegal_transitions_409():
+    c = client()
+    cid = await make(c)
+    assert (await c.post(f"{P}/{cid}/start")).status_code == 400
+    assert (await c.post(f"{P}/{cid}/pause")).status_code == 409
+    assert (await c.post(f"{P}/{cid}/resume")).status_code == 409
+    assert (await c.post(f"{P}/{cid}/explode")).status_code == 400
+
+
+async def test_foreign_tenant_gets_404_everywhere():
+    owner, intruder = client("acme"), client("beta")
+    cid = await make(owner)
+    uid = (await owner.post(f"{P}/{cid}/recipients/uploads")).json()["data"]["upload_id"]
+    for call in (
+        intruder.get(f"{P}/{cid}"),
+        intruder.get(f"{P}/{cid}/recipients"),
+        intruder.post(f"{P}/{cid}/start"),
+        intruder.post(f"{P}/{cid}/recipients/uploads"),
+        intruder.put(f"{P}/{cid}/recipients/uploads/{uid}?offset=0", content=b"phone\n"),
+        intruder.post(f"{P}/{cid}/recipients/uploads/{uid}/complete"),
+    ):
+        assert (await call).status_code == 404
+    assert all(x["campaign_id"] != cid for x in (await intruder.get(P)).json()["data"])
+
+
+async def test_upload_id_of_another_campaign_is_404():
+    c = client()
+    a, b = await make(c), await make(c)
+    uid = (await c.post(f"{P}/{a}/recipients/uploads")).json()["data"]["upload_id"]
+    assert (await c.put(f"{P}/{b}/recipients/uploads/{uid}?offset=0", content=b"phone\n")).status_code == 404
+
+
+async def test_validation_and_auth():
+    c = client()
+    assert (await c.post(P, json={"name": "", "agent_id": "a"})).status_code == 422
+    assert (await c.post(P, json={**BODY, "shards": 0})).status_code == 422
+    assert (await c.post(P, json={**BODY, "extra": 1})).status_code == 422
+    cid = await make(c)
+    assert (await c.get(f"{P}/{cid}/recipients?status=bogus")).status_code == 400
+    assert (await client(role=None).get(P)).status_code == 401
+    viewer = client(role="viewer")
+    assert (await viewer.get(P)).status_code == 200
+    assert (await viewer.post(P, json=BODY)).status_code == 403
+
+
+async def test_bad_csv_reports_missing_phone_column():
+    c = client()
+    cid = await make(c)
+    done = await upload(c, cid, "name,city\nA,B\n")
+    assert done["accepted"] == 0 and done["errors"][0][1] == "missing phone column"
