@@ -1,0 +1,52 @@
+"""Persisted campaign documents (all inherit BaseFields; soft delete)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import Field
+
+from voiceai.database.base import BaseFields
+from voiceai.modules.campaigns import constants as C
+
+
+class Campaign(BaseFields):
+    """One campaign. `shards` is stored per campaign so changing the default never breaks a running one."""
+
+    campaign_id: str
+    name: str = ""
+    agent_id: str = ""
+    status: C.CampaignStatus = C.CampaignStatus.DRAFT
+    version: int = 0
+    shards: int = C.DEFAULT_SHARDS
+    max_concurrency: int = C.DEFAULT_MAX_CONCURRENCY
+    from_numbers: list[str] = Field(default_factory=list)
+
+
+class Recipient(BaseFields):
+    """One recipient row. `queue_at` is set only while claimable."""
+
+    recipient_id: str
+    campaign_id: str
+    phone_e164: str
+    variables: dict[str, str] = Field(default_factory=dict)
+    shard: int = 0
+    status: C.RecipientStatus = C.RecipientStatus.PENDING
+    attempt_count: int = 0
+    queue_at: datetime | None = None
+    lease_token: str | None = None
+    lease_until: datetime | None = None
+    version: int = 0
+
+
+class Attempt(BaseFields):
+    """One dial attempt; `attempt_id` doubles as the carrier-side `external_ref`."""
+
+    attempt_id: str
+    recipient_id: str
+    campaign_id: str
+    state: C.AttemptState = C.AttemptState.RESERVED
+    call_id: str | None = None
+    from_did: str | None = None
+    reason: str | None = None
+    started_at: datetime | None = None
