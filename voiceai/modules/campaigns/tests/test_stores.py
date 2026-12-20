@@ -148,3 +148,41 @@ async def test_upload_store_roundtrips_bytes_and_error_tuples(stores):
     got.offset = 9
     await ups.save(got)
     assert (await ups.get("u1")).offset == 9
+
+
+async def test_counters_track_every_transition_and_match_ground_truth(stores):
+    recs = stores[1]
+    for i in range(6):
+        await recs.add(rec(i, shard=i % 2), NOW)
+    assert await recs.count_by_status("c1") == {RS.PENDING: 6}
+    await recs.claim_batch("c1", frozenset({0, 1}), 4, NOW, "t", NOW + timedelta(seconds=60))
+    assert await recs.cas("r0", expected=RS.LEASED, token="t", new=RS.DIALING)
+    assert await recs.cas("r0", expected=RS.DIALING, token="t", new=RS.AWAITING_OUTCOME)
+    assert not await recs.cas("r0", expected=RS.DIALING, token="t", new=RS.FAILED), "failed CAS must not count"
+    fast = await recs.count_by_status("c1")
+    assert fast == await recs.exact_counts("c1") == {RS.PENDING: 2, RS.LEASED: 3, RS.AWAITING_OUTCOME: 1}
+    assert await recs.recount("c1") == {}
+
+
+async def test_duplicate_add_does_not_count_and_campaigns_are_separate(stores):
+    recs = stores[1]
+    await recs.add(rec(1), NOW)
+    assert not await recs.add(rec(2, phone=rec(1).phone_e164), NOW)
+    await recs.add(rec(3, campaign="c2", phone="+919222222222"), NOW)
+    assert await recs.count_by_status("c1") == {RS.PENDING: 1}
+    assert await recs.count_by_status("c2") == {RS.PENDING: 1}
+    assert await recs.count_by_status("none") == {}
+
+
+async def test_recount_detects_and_repairs_injected_drift(stores):
+    recs = stores[1]
+    for i in range(4):
+        await recs.add(rec(i), NOW)
+    if hasattr(recs, "_counts"):  # memory
+        recs._counts[("c1", 0)][RS.PENDING] += 5
+    else:  # mongo: corrupt one counter document
+        await recs._counters.update_one({"_id": "c1:0"}, {"$inc": {"counts.pending": 5}})
+    assert await recs.count_by_status("c1") == {RS.PENDING: 9}
+    assert await recs.recount("c1") == {RS.PENDING: 5}
+    assert await recs.count_by_status("c1") == {RS.PENDING: 4}
+    assert await recs.recount("c1") == {}

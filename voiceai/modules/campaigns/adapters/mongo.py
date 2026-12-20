@@ -46,6 +46,7 @@ class MongoIndexes:
         attempts = self._db[Collections.CAMPAIGN_ATTEMPTS.value]
         await attempts.create_index([("attempt_id", ASCENDING)], unique=True)
         await attempts.create_index([("recipient_id", ASCENDING), ("started_at", ASCENDING)])
+        await self._db[Collections.CAMPAIGN_COUNTERS.value].create_index([("campaign_id", ASCENDING)])
         await self._db[Collections.CAMPAIGNS.value].create_index([("tenant_id", ASCENDING), ("status", ASCENDING)])
         _ENSURED.add(id(self._db))
         self._done = True
@@ -114,7 +115,18 @@ class MongoRecipientStore:
 
     def __init__(self, db: Any, indexes: MongoIndexes) -> None:
         self._c = db[Collections.CAMPAIGN_RECIPIENTS.value]
+        self._counters = db[Collections.CAMPAIGN_COUNTERS.value]
         self._ix = indexes
+
+    async def _bump(self, campaign_id: str, shard: int, deltas: dict[str, int]) -> None:
+        """`$inc` one (campaign, shard) counter doc: many small docs, never one hot document."""
+        inc = {f"counts.{status}": n for status, n in deltas.items() if n}
+        if inc:
+            await self._counters.update_one(
+                {ID: f"{campaign_id}:{shard}"},
+                {"$inc": inc, "$setOnInsert": {"campaign_id": campaign_id, "shard": shard}},
+                upsert=True,
+            )
 
     async def add(self, recipient: Recipient, now: datetime) -> bool:
         """Insert unless (campaign, phone) exists; the unique index decides, so uploads cannot double-insert."""
@@ -124,6 +136,7 @@ class MongoRecipientStore:
             await self._c.insert_one(_doc(recipient, recipient.recipient_id))
         except DuplicateKeyError:
             return False
+        await self._bump(recipient.campaign_id, recipient.shard, {recipient.status.value: 1})
         return True
 
     async def claim_batch(
@@ -157,7 +170,13 @@ class MongoRecipientStore:
             },
         )
         mine = self._c.find({"campaign_id": campaign_id, "status": "leased", "lease_token": token})
-        return [_model(Recipient, d) async for d in mine]
+        rows = [_model(Recipient, d) async for d in mine]
+        per_shard: dict[int, int] = {}
+        for r in rows:
+            per_shard[r.shard] = per_shard.get(r.shard, 0) + 1
+        for shard, n in per_shard.items():
+            await self._bump(campaign_id, shard, {"pending": -n, "leased": n})
+        return rows
 
     async def get(self, recipient_id: str) -> Recipient | None:
         """One recipient."""
@@ -180,7 +199,11 @@ class MongoRecipientStore:
         if token is not None:
             selector["lease_token"] = token
         update = {"$set": {"status": new.value, **fields}, "$inc": {"version": 1}}
-        return await self._c.find_one_and_update(selector, update) is not None
+        before = await self._c.find_one_and_update(selector, update)
+        if before is None:
+            return False
+        await self._bump(before["campaign_id"], before["shard"], {expected.value: -1, new.value: 1})
+        return True
 
     async def expired(self, status: C.RecipientStatus, now: datetime, limit: int) -> list[Recipient]:
         """Rows in `status` whose lease ran out."""
@@ -189,10 +212,45 @@ class MongoRecipientStore:
         return [_model(Recipient, d) async for d in cursor]
 
     async def count_by_status(self, campaign_id: str) -> dict[C.RecipientStatus, int]:
-        """Exact per-status counts (rollups replace this for huge campaigns in a later phase)."""
+        """Counts from the per-shard rollup counters (at most `shards` small documents)."""
+        await self._ix.ensure()
+        totals: dict[str, int] = {}
+        async for doc in self._counters.find({"campaign_id": campaign_id}):
+            for status, n in (doc.get("counts") or {}).items():
+                totals[status] = totals.get(status, 0) + n
+        return {C.RecipientStatus(k): v for k, v in totals.items() if v}
+
+    async def exact_counts(self, campaign_id: str) -> dict[C.RecipientStatus, int]:
+        """Ground truth: grouped scan of the recipient rows (slow; drift checks only)."""
         await self._ix.ensure()
         pipeline = [{"$match": {"campaign_id": campaign_id}}, {"$group": {ID: "$status", "n": {"$sum": 1}}}]
         return {C.RecipientStatus(d[ID]): d["n"] async for d in self._c.aggregate(pipeline)}
+
+    async def recount(self, campaign_id: str) -> dict[C.RecipientStatus, int]:
+        """Rewrite counters from ground truth; returns drift (counter minus truth).
+
+        Best effort while transitions are in flight: a change landing between the scan and the rewrite is
+        re-detected by the next pass, so it is safe to run repeatedly.
+        """
+        await self._ix.ensure()
+        before = await self.count_by_status(campaign_id)
+        pipeline = [
+            {"$match": {"campaign_id": campaign_id}},
+            {"$group": {ID: {"shard": "$shard", "status": "$status"}, "n": {"$sum": 1}}},
+        ]
+        fresh: dict[int, dict[str, int]] = {}
+        truth: dict[C.RecipientStatus, int] = {}
+        async for d in self._c.aggregate(pipeline):
+            shard, status, n = d[ID]["shard"], d[ID]["status"], d["n"]
+            fresh.setdefault(shard, {})[status] = n
+            truth[C.RecipientStatus(status)] = truth.get(C.RecipientStatus(status), 0) + n
+        await self._counters.delete_many({"campaign_id": campaign_id})
+        for shard, counts in fresh.items():
+            await self._counters.insert_one(
+                {ID: f"{campaign_id}:{shard}", "campaign_id": campaign_id, "shard": shard, "counts": counts}
+            )
+        drift = {s: before.get(s, 0) - truth.get(s, 0) for s in set(before) | set(truth)}
+        return {s: d for s, d in drift.items() if d}
 
     async def list_page(
         self, campaign_id: str, status: C.RecipientStatus | None, after: str | None, limit: int

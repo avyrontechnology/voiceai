@@ -83,3 +83,5 @@ ACTIONS = ("start", "pause", "resume", "stop")
 NOT_FOUND_MESSAGE = "Campaign not found"
 DISABLED_MESSAGE = "Not found"
 UNAVAILABLE_MESSAGE = "Campaign storage is not available on this deployment yet"
+
+RECONCILE_EVERY_TICKS = 300

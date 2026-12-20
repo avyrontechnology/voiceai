@@ -100,7 +100,13 @@ class RecipientStore(Protocol):
         """Expired."""
 
     async def count_by_status(self, campaign_id: str) -> dict[RecipientStatus, int]:
-        """Count by status."""
+        """Fast per-status counts from the per-shard rollup counters."""
+
+    async def exact_counts(self, campaign_id: str) -> dict[RecipientStatus, int]:
+        """Ground-truth counts by scanning the recipient rows (slow; drift checks only)."""
+
+    async def recount(self, campaign_id: str) -> dict[RecipientStatus, int]:
+        """Rewrite the counters from ground truth; returns drift (counter minus truth) for non-zero statuses."""
 
     async def add(self, recipient: Recipient, now: datetime) -> bool:
         """Add."""

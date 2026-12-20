@@ -251,7 +251,9 @@ class AtlasTargets:
         container: The composed container for the target deployment.
     """
 
-    def __init__(self, container: Any, tenant_id: str = DEFAULT_TENANT_ID) -> None:  # why: the container is the composition root
+    def __init__(
+        self, container: Any, tenant_id: str = DEFAULT_TENANT_ID
+    ) -> None:  # why: the container is the composition root
         self._auth = container.auth_store()
         self._platform = container.platform_store()
         self._definitions = container.agent_definitions()

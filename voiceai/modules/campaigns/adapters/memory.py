@@ -84,10 +84,15 @@ class MemoryRecipientStore:
     def __init__(self) -> None:
         self.rows: dict[str, Recipient] = {}
         self._phones: set[tuple[str, str]] = set()
+        self._counts: dict[tuple[str, int], dict[RecipientStatus, int]] = {}
         self._pending: dict[tuple[str, int], dict[str, None]] = {}
         self._live: dict[RecipientStatus, dict[str, None]] = {RecipientStatus.LEASED: {}, RecipientStatus.DIALING: {}}
 
     def _track(self, row: Recipient, old: RecipientStatus | None, new: RecipientStatus) -> None:
+        bucket = self._counts.setdefault((row.campaign_id, row.shard), {})
+        if old is not None:
+            bucket[old] = bucket.get(old, 0) - 1
+        bucket[new] = bucket.get(new, 0) + 1
         if old == RecipientStatus.PENDING:
             self._pending.get((row.campaign_id, row.shard), {}).pop(row.recipient_id, None)
         if old in self._live:
@@ -167,12 +172,34 @@ class MemoryRecipientStore:
         return [r.model_copy(deep=True) for r in rows[:limit]]
 
     async def count_by_status(self, campaign_id: str) -> dict[RecipientStatus, int]:
-        """Count by status."""
-        counts: dict[RecipientStatus, int] = {}
+        """Counts from the per-shard rollup counters."""
+        totals: dict[RecipientStatus, int] = {}
+        for (cid, _), bucket in self._counts.items():
+            if cid == campaign_id:
+                for status, n in bucket.items():
+                    totals[status] = totals.get(status, 0) + n
+        return {status: n for status, n in totals.items() if n}
+
+    async def exact_counts(self, campaign_id: str) -> dict[RecipientStatus, int]:
+        """Ground truth by scanning rows."""
+        truth: dict[RecipientStatus, int] = {}
         for r in self.rows.values():
             if r.campaign_id == campaign_id:
-                counts[r.status] = counts.get(r.status, 0) + 1
-        return counts
+                truth[r.status] = truth.get(r.status, 0) + 1
+        return truth
+
+    async def recount(self, campaign_id: str) -> dict[RecipientStatus, int]:
+        """Rebuild counters from rows; return drift (counter minus truth)."""
+        before = await self.count_by_status(campaign_id)
+        for key in [k for k in self._counts if k[0] == campaign_id]:
+            del self._counts[key]
+        for r in self.rows.values():
+            if r.campaign_id == campaign_id:
+                bucket = self._counts.setdefault((r.campaign_id, r.shard), {})
+                bucket[r.status] = bucket.get(r.status, 0) + 1
+        truth = await self.exact_counts(campaign_id)
+        drift = {s: before.get(s, 0) - truth.get(s, 0) for s in set(before) | set(truth)}
+        return {s: d for s, d in drift.items() if d}
 
 
 class MemoryAttemptStore:

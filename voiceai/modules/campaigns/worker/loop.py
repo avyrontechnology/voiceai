@@ -35,6 +35,7 @@ class WorkerLoop:
     ids: IdGenerator
     claim_batch: int = C.DEFAULT_CLAIM_BATCH
     _claimers: dict[str, Claimer] = field(default_factory=dict)
+    _ticks: int = 0
 
     def _claimer(self, campaign_id: str) -> Claimer:
         if campaign_id not in self._claimers:
@@ -44,6 +45,7 @@ class WorkerLoop:
     async def tick(self) -> int:
         """Run one pass; returns how many recipients were dispatched."""
         dispatched = 0
+        self._ticks += 1
         await reap(self.recipients, self.dialer.attempts, self.clock)
         for campaign in await self.campaigns.list_running():
             claimer = self._claimer(campaign.campaign_id)
@@ -54,11 +56,26 @@ class WorkerLoop:
                 dispatched += len(rows)
             elif claimer.held:
                 await self._complete_if_drained(campaign.campaign_id)
+            if self._ticks % C.RECONCILE_EVERY_TICKS == 0:
+                await self._reconcile(campaign.campaign_id)
         return dispatched
+
+    async def _reconcile(self, campaign_id: str) -> None:
+        drift = await self.recipients.recount(campaign_id)
+        if drift:
+            logger.warning(
+                "campaign counter drift repaired",
+                extra={"campaign_id": campaign_id, "drift": {k.value: v for k, v in drift.items()}},
+            )
 
     async def _complete_if_drained(self, campaign_id: str) -> None:
         counts = await self.recipients.count_by_status(campaign_id)
         if any(counts.get(s, 0) for s in ACTIVE_STATUSES):
+            return
+        # Counters say drained; confirm against ground truth once before ending the campaign.
+        truth = await self.recipients.exact_counts(campaign_id)
+        if any(truth.get(s, 0) for s in ACTIVE_STATUSES):
+            await self._reconcile(campaign_id)
             return
         if await self.campaigns.cas_status(campaign_id, C.CampaignStatus.RUNNING, C.CampaignStatus.COMPLETED):
             await self.campaigns.add_event(

@@ -107,6 +107,8 @@ class Collections(str, Enum):
     CAMPAIGN_ATTEMPTS = "campaign_attempts"
     CAMPAIGN_EVENTS = "campaign_events"
     CAMPAIGN_UPLOADS = "campaign_uploads"
+    #: Per (campaign, shard) status counters `$inc`-ed on every recipient transition (no hot document).
+    CAMPAIGN_COUNTERS = "campaign_counters"
     #: One row per agent with an embeddable widget enabled (widget module,
     #: spec 0038 Phase D follow-on). New collection, no migration.
     AGENT_WIDGET_SECRETS = "agent_widget_secrets"

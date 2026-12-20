@@ -73,3 +73,26 @@ async def test_run_forever_stops_and_releases_leases():
     await asyncio.wait_for(task, 2)
     assert len(w.trunk.calls) == 3
     assert (await b._claimer("c1").refresh("c1", 4)) == frozenset(range(4)), "a released every shard"
+
+
+async def test_drifted_counters_cannot_end_a_campaign_early():
+    w = World(recipients=4)
+    await w.seed()
+    loop = replica(w, "a")
+    await loop.tick()  # claims shards, dials a batch
+    for shard in range(4):
+        w.recipients._counts.setdefault(("c1", shard), {})[RS.PENDING] = 0
+    await run_until_idle([loop])
+    assert len(w.trunk.calls) == 4, "every recipient still dialed despite the corrupt counters"
+    assert w.campaigns.rows["c1"].status == C.CampaignStatus.COMPLETED
+
+
+async def test_periodic_reconcile_repairs_drift():
+    w = World(recipients=3, status=C.CampaignStatus.PAUSED)
+    await w.seed()
+    w.recipients._counts.setdefault(("c1", 0), {})[RS.PENDING] = 99
+    await w.campaigns.cas_status("c1", C.CampaignStatus.PAUSED, C.CampaignStatus.RUNNING)
+    loop = replica(w, "a")
+    for _ in range(C.RECONCILE_EVERY_TICKS):
+        await loop.tick()
+    assert (await w.recipients.count_by_status("c1")) == (await w.recipients.exact_counts("c1"))

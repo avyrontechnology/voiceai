@@ -89,7 +89,7 @@ def _render_constants(name: str) -> str:
         f'MODULE_NAME: Final[str] = "{name}"\n'
         f'ROUTE_PREFIX: Final[str] = "/{name}"\n'
         f'OWNER_SQUAD: Final[str] = "squad-{name}"\n'
-        f"UPPER_{upper}: Final[str] = \"{upper}\"\n"
+        f'UPPER_{upper}: Final[str] = "{upper}"\n'
     )
 
 
@@ -100,7 +100,9 @@ def _scaffold(name: str, owner: str, slack: str) -> Path:
     (root / "adapters").mkdir()
     (root / "tests").mkdir()
     (root / "__init__.py").write_text(_render_init(name), encoding="utf-8")
-    (root / "adapters" / "__init__.py").write_text('"""Legacy/driver bridges (only adapters may import them)."""\n', encoding="utf-8")
+    (root / "adapters" / "__init__.py").write_text(
+        '"""Legacy/driver bridges (only adapters may import them)."""\n', encoding="utf-8"
+    )
     (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
     for filename in CANONICAL_FILES:
         if filename in {"__init__.py", "constants.py"}:
@@ -113,7 +115,9 @@ def _scaffold(name: str, owner: str, slack: str) -> Path:
         "## Events\n\n- in: TBD\n- out: TBD\n\n## Collections\n\n- TBD (`Collections` member, `tenant_id`-scoped when tenancy lands).\n",
         encoding="utf-8",
     )
-    (root / "README.md").write_text(f"# {name}\n\nScaffolded module owned by `{owner}`. See `CONTRACT.md`.\n", encoding="utf-8")
+    (root / "README.md").write_text(
+        f"# {name}\n\nScaffolded module owned by `{owner}`. See `CONTRACT.md`.\n", encoding="utf-8"
+    )
     (root / "RUNBOOK.md").write_text(
         f"# {name} RUNBOOK\n\nOwner: `{owner}` ({slack}).\n\n## Alerts\n\nTBD.\n\n## Scaling\n\nTBD.\n\n## Rollback\n\nRevert the owning spec's merge; no migrations in scaffold.\n",
         encoding="utf-8",

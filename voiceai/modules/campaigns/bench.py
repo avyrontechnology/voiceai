@@ -139,6 +139,7 @@ async def run_rung(
             s in counts for s in (C.RecipientStatus.PENDING, C.RecipientStatus.LEASED, C.RecipientStatus.DIALING)
         ),
         "counts_sum_to_total": sum(counts.values()) == n,
+        "counters_match_ground_truth": counts == await recipients.exact_counts("bench"),
         "placed_plus_lost_equals_total": placed + state["crashed"] == n,
         "campaign_completed": final is not None and final.status == C.CampaignStatus.COMPLETED,
     }
@@ -180,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
                 mongo_url=args.mongo_url,
             )
         )
-        print(json.dumps(report))
+        sys.stdout.write(json.dumps(report) + "\n")
         ok = ok and report["passed"]
     return 0 if ok else 1
 

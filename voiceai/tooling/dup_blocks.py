@@ -49,20 +49,14 @@ def _unit_of(path: Path) -> str:
 
 def _normalized_lines(path: Path) -> list[str]:
     """Source lines stripped of leading/trailing whitespace, blanks dropped."""
-    return [
-        line.strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def _iter_files() -> list[Path]:
     """Every ``.py`` file under the scan roots, excluding caches."""
     files: list[Path] = []
     for root in SCAN_ROOTS:
-        files.extend(
-            path for path in root.rglob("*.py") if "__pycache__" not in path.parts
-        )
+        files.extend(path for path in root.rglob("*.py") if "__pycache__" not in path.parts)
     return sorted(files)
 
 
