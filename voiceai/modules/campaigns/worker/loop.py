@@ -8,7 +8,15 @@ from dataclasses import dataclass, field
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
-from voiceai.modules.campaigns.ports import CampaignStore, Clock, IdGenerator, LeaseStore, RecipientStore
+from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor
+from voiceai.modules.campaigns.ports import (
+    CampaignStore,
+    Clock,
+    IdGenerator,
+    LeaseStore,
+    OutcomeSource,
+    RecipientStore,
+)
 from voiceai.modules.campaigns.worker.claimer import Claimer
 from voiceai.modules.campaigns.worker.dialer import Dialer
 from voiceai.modules.campaigns.worker.reaper import reap
@@ -34,6 +42,8 @@ class WorkerLoop:
     clock: Clock
     ids: IdGenerator
     claim_batch: int = C.DEFAULT_CLAIM_BATCH
+    outcomes: OutcomeProcessor | None = None
+    outcome_source: OutcomeSource | None = None
     _claimers: dict[str, Claimer] = field(default_factory=dict)
     _ticks: int = 0
 
@@ -47,6 +57,8 @@ class WorkerLoop:
         dispatched = 0
         self._ticks += 1
         await reap(self.recipients, self.dialer.attempts, self.clock)
+        if self.outcomes is not None and self._ticks % C.OUTCOME_RECONCILE_EVERY_TICKS == 0:
+            await self.outcomes.reconcile(self.outcome_source)
         for campaign in await self.campaigns.list_running():
             claimer = self._claimer(campaign.campaign_id)
             limit = min(self.claim_batch, campaign.max_concurrency)

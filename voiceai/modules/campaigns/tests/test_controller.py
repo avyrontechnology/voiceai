@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dependency_injector import providers
+from datetime import datetime, timezone
 from typing import Any
 
+import pytest
+from dependency_injector import providers
 from httpx import ASGITransport, AsyncClient
 
 from voiceai.core.app_factory import create_app
@@ -12,6 +14,7 @@ from voiceai.core.container import build_container
 from voiceai.core.environment import Environment
 from voiceai.modules import campaigns as campaigns_module
 from voiceai.modules.auth import Principal
+from voiceai.modules.campaigns.adapters.memory import FakeWallet
 from voiceai.modules.campaigns.service import CampaignsService
 from voiceai.modules.lead_lists.tests.test_controller import _Auth
 
@@ -191,3 +194,109 @@ async def test_campaign_carries_the_tenants_partner_and_unlinked_tenants_are_ref
     unlinked = client(partners=StaticPartners(missing=frozenset({"acme"})))
     r = await unlinked.post(P, json=BODY)
     assert r.status_code == 400 and "partner" in r.text
+
+
+SECRET = "hook-secret"
+
+
+def _hook_client(wallet: Any) -> AsyncClient:
+    from voiceai.core.container_extras import build_campaigns_service
+    from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor
+
+    env = Environment(campaigns_v2_tenants="acme", campaign_outcome_secrets=f"old,{SECRET}")
+    container = build_container(env)
+
+    def _svc() -> CampaignsService:
+        real = build_campaigns_service(env, None, None)
+        outcomes = OutcomeProcessor(real._repo.attempts, real._repo.recipients, wallet, real._clock)
+        return CampaignsService(
+            real._repo, real._clock, real._ids, env.campaigns_v2_tenants, StaticPartners(), outcomes, (SECRET,)
+        )
+
+    container.campaigns_service.override(providers.Factory(_svc))
+    app = create_app(env=env, container=container, modules=[campaigns_module.MODULE])
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://campaigns.test")
+
+
+def _signed(payload: dict, secret: str = SECRET, skew: int = 0) -> tuple[bytes, dict[str, str]]:
+    import hashlib
+    import hmac
+    import json
+    import time
+
+    body = json.dumps(payload, sort_keys=True).encode()
+    ts = int(time.time()) + skew
+    mac = hmac.new(secret.encode(), str(ts).encode() + b"." + body, hashlib.sha256).hexdigest()
+    return body, {"X-Talko-Signature": f"t={ts},v1={mac}", "X-Talko-Event-Id": "ev-1"}
+
+
+async def _seed_attempt(attempt_id: str) -> None:
+    from voiceai.core.container_extras import _CAMPAIGN_MEMORY as repo
+    from voiceai.modules.campaigns import constants as C
+    from voiceai.modules.campaigns.models import Attempt, Recipient
+
+    await repo.recipients.add(
+        Recipient(recipient_id=f"r-{attempt_id}", campaign_id="c1", phone_e164="+919876500001", shard=0),
+        datetime.now(timezone.utc),
+    )
+    await repo.recipients.cas(
+        f"r-{attempt_id}", expected=C.RecipientStatus.PENDING, token=None, new=C.RecipientStatus.AWAITING_OUTCOME
+    )
+    await repo.attempts.insert(
+        Attempt(
+            attempt_id=attempt_id,
+            recipient_id=f"r-{attempt_id}",
+            campaign_id="c1",
+            state=C.AttemptState.ACCEPTED,
+            partner_id="p-acme",
+        )
+    )
+
+
+async def test_outcome_webhook_authenticates_applies_and_charges_once():
+    from voiceai.core.container_extras import _CAMPAIGN_MEMORY as repo
+    from voiceai.core.container_extras import build_campaigns_service
+
+    wallet = FakeWallet()
+    c = _hook_client(wallet)
+    build_campaigns_service(Environment(), None, None)  # ensures the shared in-memory repo exists
+    from voiceai.core.container_extras import _CAMPAIGN_MEMORY as repo  # noqa: F811
+
+    await _seed_attempt("att-1")
+    payload = {"external_ref": "att-1", "call_status": "answered", "talk_time": 75, "call_id": "k"}
+    body, headers = _signed(payload)
+    r = await c.post(f"{P}/outcomes", content=body, headers=headers)
+    assert r.status_code == 200 and r.json()["data"]["result"] == "applied", r.text
+    again = await c.post(f"{P}/outcomes", content=body, headers=headers)
+    assert again.json()["data"]["result"] == "duplicate"
+    assert wallet.calls == 1 and repo.attempts.rows["att-1"].talk_seconds == 75
+
+
+@pytest.mark.parametrize("case", ["bad_secret", "stale", "no_header"])
+async def test_outcome_webhook_rejects_unauthenticated_with_one_uniform_401(case):
+    c = _hook_client(FakeWallet())
+    body, headers = _signed(
+        {"external_ref": "att-1", "call_status": "answered", "talk_time": 5},
+        secret="wrong" if case == "bad_secret" else SECRET,
+        skew=-9999 if case == "stale" else 0,
+    )
+    if case == "no_header":
+        headers = {}
+    r = await c.post(f"{P}/outcomes", content=body, headers=headers)
+    assert r.status_code == 401 and "secret" not in r.text.lower()
+
+
+async def test_outcome_webhook_unknown_ref_is_a_quiet_200_and_junk_body_is_400():
+    c = _hook_client(FakeWallet())
+    body, headers = _signed({"external_ref": "nobody", "call_status": "answered", "talk_time": 5})
+    assert (await c.post(f"{P}/outcomes", content=body, headers=headers)).json()["data"]["result"] == "ignored"
+    body, headers = _signed({"call_status": "answered"})
+    assert (await c.post(f"{P}/outcomes", content=body, headers=headers)).json()["data"]["result"] == "ignored"
+    import hashlib
+    import hmac
+    import time
+
+    junk, ts = b"not json", int(time.time())
+    mac = hmac.new(SECRET.encode(), str(ts).encode() + b"." + junk, hashlib.sha256).hexdigest()
+    r = await c.post(f"{P}/outcomes", content=junk, headers={"X-Talko-Signature": f"t={ts},v1={mac}"})
+    assert r.status_code == 400

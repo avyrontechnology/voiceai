@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from voiceai.common.constants import HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_NOT_FOUND, HTTP_SERVICE_UNAVAILABLE
+from voiceai.common.constants import (
+    HTTP_BAD_REQUEST,
+    HTTP_CONFLICT,
+    HTTP_NOT_FOUND,
+    HTTP_SERVICE_UNAVAILABLE,
+    HTTP_UNAUTHORIZED,
+)
 from voiceai.common.errors import AppError, ErrorCode
 
 __all__ = [
@@ -12,6 +18,7 @@ __all__ = [
     "CampaignError",
     "CampaignInvalidError",
     "CampaignNotFoundError",
+    "CampaignSignatureError",
     "CampaignUnavailableError",
 ]
 
@@ -46,3 +53,10 @@ class CampaignUnavailableError(CampaignError):
 
     code: ClassVar[ErrorCode] = ErrorCode.DEPENDENCY_UNAVAILABLE
     http_status: ClassVar[int] = HTTP_SERVICE_UNAVAILABLE
+
+
+class CampaignSignatureError(CampaignError):
+    """Outcome webhook failed authentication. One uniform answer, whatever the reason."""
+
+    code: ClassVar[ErrorCode] = ErrorCode.UNAUTHORIZED
+    http_status: ClassVar[int] = HTTP_UNAUTHORIZED

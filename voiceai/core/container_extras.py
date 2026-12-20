@@ -36,14 +36,16 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
     Any other backend answers 503, so campaigns are never silently kept in process memory.
     """
     global _CAMPAIGN_MEMORY
+    from voiceai.modules.campaigns.adapters.auth_partner import AuthStorePartnerResolver
     from voiceai.modules.campaigns.adapters.memory import (
         MemoryAttemptStore,
         MemoryCampaignStore,
         MemoryRecipientStore,
         MemoryUploadStore,
     )
-    from voiceai.modules.campaigns.adapters.auth_partner import AuthStorePartnerResolver
     from voiceai.modules.campaigns.adapters.system import SystemClock, UnavailableStore, UuidIds
+    from voiceai.modules.campaigns.adapters.wallet_billing import build_wallet_billing
+    from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor
     from voiceai.modules.campaigns.repository import CampaignsRepository
     from voiceai.modules.campaigns.service import CampaignsService
 
@@ -72,8 +74,17 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
     else:
         gone: Any = UnavailableStore()
         repo = CampaignsRepository(gone, gone, gone, gone)
+    clock = SystemClock()
+    secrets = tuple(x.strip() for x in environment.campaign_outcome_secrets.split(",") if x.strip())
+    outcomes = OutcomeProcessor(repo.attempts, repo.recipients, build_wallet_billing(), clock)
     return CampaignsService(
-        repo, SystemClock(), UuidIds(), environment.campaigns_v2_tenants, AuthStorePartnerResolver(auth_store)
+        repo,
+        clock,
+        UuidIds(),
+        environment.campaigns_v2_tenants,
+        AuthStorePartnerResolver(auth_store),
+        outcomes,
+        secrets,
     )
 
 

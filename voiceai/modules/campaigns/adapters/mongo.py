@@ -46,6 +46,11 @@ class MongoIndexes:
         attempts = self._db[Collections.CAMPAIGN_ATTEMPTS.value]
         await attempts.create_index([("attempt_id", ASCENDING)], unique=True)
         await attempts.create_index([("recipient_id", ASCENDING), ("started_at", ASCENDING)])
+        await attempts.create_index([("state", ASCENDING), ("started_at", ASCENDING)])
+        await attempts.create_index(
+            [("billing_state", ASCENDING), ("outcome_at", ASCENDING)],
+            partialFilterExpression={"billing_state": C.BillingState.PENDING.value},
+        )
         await self._db[Collections.CAMPAIGN_COUNTERS.value].create_index([("campaign_id", ASCENDING)])
         await self._db[Collections.CAMPAIGNS.value].create_index([("tenant_id", ASCENDING), ("status", ASCENDING)])
         _ENSURED.add(id(self._db))
@@ -293,6 +298,36 @@ class MongoAttemptStore:
         """Attempts still `reserved` for a recipient."""
         await self._ix.ensure()
         cursor = self._c.find({"recipient_id": recipient_id, "state": C.AttemptState.RESERVED.value})
+        return [_model(Attempt, d) async for d in cursor]
+
+    async def get(self, attempt_id: str) -> Attempt | None:
+        """One attempt by id."""
+        await self._ix.ensure()
+        doc = await self._c.find_one({ID: attempt_id})
+        return _model(Attempt, doc) if doc else None
+
+    async def cas_billing(
+        self, attempt_id: str, *, expected: C.BillingState, new: C.BillingState, **fields: Any
+    ) -> bool:
+        """Atomic billing-state change."""
+        await self._ix.ensure()
+        updated = await self._c.find_one_and_update(
+            {ID: attempt_id, "billing_state": expected.value}, {"$set": {"billing_state": new.value, **fields}}
+        )
+        return updated is not None
+
+    async def stale(self, state: C.AttemptState, before: datetime, limit: int) -> list[Attempt]:
+        """Attempts in `state` started before `before`."""
+        await self._ix.ensure()
+        cursor = self._c.find({"state": state.value, "started_at": {"$lt": before}}).limit(limit)
+        return [_model(Attempt, d) async for d in cursor]
+
+    async def billing_due(self, before: datetime, limit: int) -> list[Attempt]:
+        """Answered attempts with an unfinished charge."""
+        await self._ix.ensure()
+        cursor = self._c.find({"billing_state": C.BillingState.PENDING.value, "outcome_at": {"$lt": before}}).limit(
+            limit
+        )
         return [_model(Attempt, d) async for d in cursor]
 
 

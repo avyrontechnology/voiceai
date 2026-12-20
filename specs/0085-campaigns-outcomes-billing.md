@@ -31,8 +31,11 @@ Talko behaviour for non-campaign callers stays byte-identical (all changes optio
 - `adapters/talko_dial.py`: `DialProvider` over the client; `DialAccepted(call_id)`; `UNAUTHENTICATED` -> `DialRejected("auth")`;
   transport/timeout -> raises (dialer records `unknown`, never retries). Selected by `CAMPAIGN_DIAL_PROVIDER=talko`.
 - `POST /api/v1/campaigns/outcomes` (no session auth; HMAC): verifies `X-Talko-Signature` with the per-partner secret
-  (constant-time compare, +-300 s timestamp window, body size cap), idempotent on `X-Talko-Event-Id`
-  (stored in `campaign_outcome_events`, unique), resolves `external_ref` -> attempt, then applies the outcome.
+  against any secret in `CAMPAIGN_OUTCOME_SECRETS` (constant-time, +-300 s timestamp window, 256 KiB body cap),
+  resolves `external_ref` -> attempt, then applies the outcome. Idempotency is the attempt-state compare-and-set
+  (a replay finds the attempt no longer `accepted|unknown` and answers `duplicate`); `X-Talko-Event-Id` is stored on
+  the attempt for audit. No separate events collection. An outcome that beats the dialer's own `reserved -> accepted`
+  write answers 503 so Talko redelivers.
   Unknown `external_ref` -> 200 + `ignored` (never an error that makes Talko retry forever); bad signature -> 401.
 - Outcome mapping (plan section 11, validated by the pilot): `call_status=answered` and `talk_time>0` -> attempt
   `answered`, recipient `answered`, **charge**; `answered` with `talk_time==0` or `missed` -> attempt `missed`,
@@ -43,7 +46,8 @@ Talko behaviour for non-campaign callers stays byte-identical (all changes optio
   allow-all-by-default port; real balance guard is a follow-up.
 - Reconciler `worker/reconciler.py`: attempts `accepted` older than N minutes (config) are resolved by asking Talko
   for the CDR by `call_id`; still unresolved after the max window -> `unknown`, surfaced, **never redialed**.
-  Needs a Talko read path (existing CDR-by-call_id REST/gRPC; adapter isolates it).
+  The carrier lookup is the `OutcomeSource` port; **no Talko CDR-read adapter exists yet** (Talko exposes no gRPC for it),
+  so until one is added unresolved attempts age into `unknown` and rely on webhook redelivery.
 - Charge-retry: attempts with `answered` + `billing_state in (pending, failed)` are retried by the reconciler;
   `WalletChargeCall` is idempotent, so retries cannot double-charge.
 
@@ -51,10 +55,10 @@ Talko behaviour for non-campaign callers stays byte-identical (all changes optio
 
 - `campaign_attempts` add: `partner_id`, `billing_state` (`not_applicable|pending|charged|failed`), `talk_seconds`,
   `charge_txn_id`, `outcome_at`, `outcome_event_id`.
-- `campaign_outcome_events`: `{_id: event_id, received_at, attempt_id, result}`; unique `_id` is the idempotency key.
 - `Campaign` add `partner_id` (console partner id; set at creation from the caller's tenant mapping).
-- Settings: `CAMPAIGN_OUTCOME_SECRETS` (`partner_id:secret,...`; env only, never logged), `CAMPAIGN_RECONCILE_MINUTES`,
-  `CAMPAIGN_OUTCOME_MAX_AGE_MINUTES`.
+- Settings: `CAMPAIGN_OUTCOME_SECRETS` (comma-separated signing secrets; env only, never logged). Reconcile windows are
+  constants (`RECONCILE_AFTER_MINUTES=15`, `GIVE_UP_AFTER_MINUTES=360`, `CHARGE_RETRY_SECONDS=60`).
+- The charge idempotency key is the **attempt id** (not Talko's call id), so it can never collide with Talko's own debits.
 
 ## Security notes
 

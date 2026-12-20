@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.core.ingest import parse_chunk
+from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor, classify, verify_signature
 from voiceai.modules.campaigns.core.scheduler import estimate_eta
-from voiceai.modules.campaigns.errors import CampaignConflictError, CampaignInvalidError, CampaignNotFoundError
+from voiceai.modules.campaigns.errors import (
+    CampaignConflictError,
+    CampaignInvalidError,
+    CampaignNotFoundError,
+    CampaignSignatureError,
+    CampaignUnavailableError,
+)
 from voiceai.modules.campaigns.exceptions import ensure_campaign_found
 from voiceai.modules.campaigns.helpers import wire_campaign, wire_recipient
 from voiceai.modules.campaigns.models import Campaign
@@ -35,9 +43,11 @@ class CampaignsService:
         ids: IdGenerator,
         enabled_tenants: str,
         partners: PartnerResolver,
+        outcomes: OutcomeProcessor | None = None,
+        outcome_secrets: tuple[str, ...] = (),
     ) -> None:
         self._repo, self._clock, self._ids, self._enabled = repo, clock, ids, enabled_tenants
-        self._partners = partners
+        self._partners, self._outcomes, self._secrets = partners, outcomes, outcome_secrets
 
     def _gate(self, tenant_id: str) -> None:
         if not tenant_allowed(self._enabled, tenant_id):
@@ -165,3 +175,25 @@ class CampaignsService:
             raise CampaignInvalidError("Unknown status filter") from exc
         rows = await self._repo.recipients.list_page(campaign_id, wanted, after, min(max(limit, 1), 500))
         return [wire_recipient(r) for r in rows]
+
+    async def receive_outcome(self, body: bytes, signature: str, event_id: str | None) -> dict[str, str]:
+        """Authenticate a Talko `call.completed` delivery and apply it. Unknown refs answer 200 `ignored`."""
+        if (
+            self._outcomes is None
+            or not self._secrets
+            or len(body) > C.OUTCOME_BODY_MAX_BYTES
+            or not verify_signature(self._secrets, signature, body, self._clock.now())
+        ):
+            raise CampaignSignatureError(C.SIGNATURE_MESSAGE)
+        try:
+            payload = json.loads(body)
+            ref = payload.get("external_ref")
+            report = classify(payload.get("call_status"), payload.get("talk_time"))
+        except (ValueError, AttributeError) as exc:
+            raise CampaignInvalidError(C.BAD_OUTCOME_MESSAGE) from exc
+        if not isinstance(ref, str) or not ref:
+            return {"result": "ignored"}
+        result = await self._outcomes.apply(ref, report, event_id)
+        if result == "deferred":
+            raise CampaignUnavailableError(C.DEFERRED_MESSAGE)
+        return {"result": result}

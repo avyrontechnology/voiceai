@@ -6,9 +6,16 @@ import itertools
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from voiceai.modules.campaigns.constants import AttemptState, CampaignStatus, RecipientStatus
+from voiceai.modules.campaigns.constants import AttemptState, BillingState, CampaignStatus, RecipientStatus
 from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
-from voiceai.modules.campaigns.ports import DialAccepted, DialRejected, DialResult, UploadSession
+from voiceai.modules.campaigns.ports import (
+    BillingRejected,
+    ChargeResult,
+    DialAccepted,
+    DialRejected,
+    DialResult,
+    UploadSession,
+)
 
 
 class ManualClock:
@@ -228,6 +235,34 @@ class MemoryAttemptStore:
         """Open for recipient."""
         return [a for a in self.rows.values() if a.recipient_id == recipient_id and a.state == AttemptState.RESERVED]
 
+    async def get(self, attempt_id: str) -> Attempt | None:
+        """Get."""
+        return self.rows.get(attempt_id)
+
+    async def cas_billing(self, attempt_id: str, *, expected: BillingState, new: BillingState, **fields: Any) -> bool:
+        """Cas billing."""
+        row = self.rows.get(attempt_id)
+        if row is None or row.billing_state != expected:
+            return False
+        row.billing_state = new
+        for key, value in fields.items():
+            setattr(row, key, value)
+        return True
+
+    async def stale(self, state: AttemptState, before: datetime, limit: int) -> list[Attempt]:
+        """Stale."""
+        found = [a for a in self.rows.values() if a.state == state and a.started_at and a.started_at < before]
+        return found[:limit]
+
+    async def billing_due(self, before: datetime, limit: int) -> list[Attempt]:
+        """Billing due."""
+        found = [
+            a
+            for a in self.rows.values()
+            if a.billing_state == BillingState.PENDING and a.outcome_at and a.outcome_at < before
+        ]
+        return found[:limit]
+
 
 class MemoryLeaseStore:
     """Shard leases with fencing tokens and expiry driven by an injected clock."""
@@ -271,6 +306,31 @@ class AllowAll:
     async def allows(self, campaign: Campaign, recipient: Recipient, now: datetime) -> bool:
         """Allows."""
         return True
+
+    async def charge_call(self, *, partner_id: str, charge_ref: str, talk_seconds: int) -> ChargeResult:
+        """Nothing is billed in fake mode."""
+        return ChargeResult(charged=False)
+
+
+class FakeWallet(AllowAll):
+    """Idempotent per `charge_ref`, like console-core; can be told to fail or refuse."""
+
+    def __init__(self) -> None:
+        self.charges: dict[str, int] = {}
+        self.calls = 0
+        self.fail_next = 0
+        self.refuse: set[str] = set()
+
+    async def charge_call(self, *, partner_id: str, charge_ref: str, talk_seconds: int) -> ChargeResult:
+        """Charge once per ref; replays return the original transaction."""
+        self.calls += 1
+        if self.fail_next > 0:
+            self.fail_next -= 1
+            raise ConnectionError("wallet unavailable")
+        if partner_id in self.refuse:
+            raise BillingRejected("insufficient balance")
+        self.charges.setdefault(charge_ref, talk_seconds)
+        return ChargeResult(charged=True, transaction_id=f"txn-{charge_ref}")
 
 
 class FakeTrunk:

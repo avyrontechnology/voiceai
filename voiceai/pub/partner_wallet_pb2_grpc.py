@@ -45,6 +45,11 @@ class WalletRPCServiceStub(object):
                 request_serializer=partner__wallet__pb2.WalletDebitRequest.SerializeToString,
                 response_deserializer=partner__wallet__pb2.WalletDebitResponse.FromString,
                 _registered_method=True)
+        self.WalletChargeCall = channel.unary_unary(
+                '/wallet.WalletRPCService/WalletChargeCall',
+                request_serializer=partner__wallet__pb2.WalletChargeCallRequest.SerializeToString,
+                response_deserializer=partner__wallet__pb2.WalletChargeCallResponse.FromString,
+                _registered_method=True)
 
 
 class WalletRPCServiceServicer(object):
@@ -65,6 +70,14 @@ class WalletRPCServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def WalletChargeCall(self, request, context):
+        """Server-side priced, idempotent per-call charge: the caller sends usage
+        (duration), console-core prices it from the partner's billing config.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WalletRPCServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -77,6 +90,11 @@ def add_WalletRPCServiceServicer_to_server(servicer, server):
                     servicer.WalletDebit,
                     request_deserializer=partner__wallet__pb2.WalletDebitRequest.FromString,
                     response_serializer=partner__wallet__pb2.WalletDebitResponse.SerializeToString,
+            ),
+            'WalletChargeCall': grpc.unary_unary_rpc_method_handler(
+                    servicer.WalletChargeCall,
+                    request_deserializer=partner__wallet__pb2.WalletChargeCallRequest.FromString,
+                    response_serializer=partner__wallet__pb2.WalletChargeCallResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -134,6 +152,33 @@ class WalletRPCService(object):
             '/wallet.WalletRPCService/WalletDebit',
             partner__wallet__pb2.WalletDebitRequest.SerializeToString,
             partner__wallet__pb2.WalletDebitResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WalletChargeCall(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/wallet.WalletRPCService/WalletChargeCall',
+            partner__wallet__pb2.WalletChargeCallRequest.SerializeToString,
+            partner__wallet__pb2.WalletChargeCallResponse.FromString,
             options,
             channel_credentials,
             insecure,

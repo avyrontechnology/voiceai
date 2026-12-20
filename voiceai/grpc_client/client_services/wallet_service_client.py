@@ -90,6 +90,26 @@ class WalletServiceClient(TalkoGRPCClient):
                 return None
             raise
 
+    async def charge_call_once(
+        self, *, partner_id, call_id: str, duration_seconds: float, description: str = ""
+    ) -> dict:
+        """Server-priced, idempotent-per-call_id charge (`WalletChargeCall`). Errors propagate (callers retry:
+        a replay of the same call_id returns the original transaction, so retries cannot double-charge)."""
+        request = partner_wallet_pb2.WalletChargeCallRequest(
+            partner_id=console_id_str(partner_id),
+            service_name="obotaai",
+            call_id=call_id,
+            duration_seconds=duration_seconds,
+            description=description,
+        )
+        response = await self.stub.WalletChargeCall(request, timeout=10.0)
+        return {
+            "outcome": partner_wallet_pb2.ChargeOutcome.Name(response.outcome),
+            "transaction_id": response.transaction_id,
+            "amount": response.amount,
+            "billed_seconds": response.billed_seconds,
+        }
+
 
 _wallet_service_client: WalletServiceClient | None = None
 

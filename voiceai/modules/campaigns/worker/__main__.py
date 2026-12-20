@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import signal
 import uuid
+from typing import Any
 
 from voiceai.common.logger import get_logger
 from voiceai.core.db import create_db
-from voiceai.core.environment import Environment, load_environment
+from voiceai.core.environment import load_environment
 from voiceai.core.redis import create_redis_cache
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.adapters.memory import AllowAll, FakeTrunk
@@ -20,21 +21,14 @@ from voiceai.modules.campaigns.adapters.mongo import (
 )
 from voiceai.modules.campaigns.adapters.redis_lease import RedisLeaseStore
 from voiceai.modules.campaigns.adapters.system import SystemClock, UuidIds
-from voiceai.modules.campaigns.adapters.talko_dial import TalkoDialProvider
+from voiceai.modules.campaigns.adapters.talko_dial import build_talko_provider
+from voiceai.modules.campaigns.adapters.wallet_billing import build_wallet_billing
+from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor
 from voiceai.modules.campaigns.ports import DialProvider
 from voiceai.modules.campaigns.worker.dialer import Dialer
 from voiceai.modules.campaigns.worker.loop import WorkerLoop
 
 logger = get_logger(C.MODULE_NAME)
-
-
-def _talko_provider(env: Environment) -> DialProvider:
-    """Real carrier path: Talko PlaceCall over gRPC (needs TALKO_GRPC_HOST)."""
-    if not env.talko_grpc_host:
-        raise SystemExit("CAMPAIGN_DIAL_PROVIDER=talko needs TALKO_GRPC_HOST")
-    from voiceai.grpc_client.client_services.partner_telephony_client import get_talko_partner_telephony_client
-
-    return TalkoDialProvider(get_talko_partner_telephony_client())
 
 
 async def main() -> None:
@@ -55,8 +49,9 @@ async def main() -> None:
         MongoAttemptStore(db, indexes),
     )
     clock, ids, stub = SystemClock(), UuidIds(), AllowAll()
-    trunk: DialProvider = FakeTrunk() if env.campaign_dial_provider == "fake" else _talko_provider(env)
-    dialer = Dialer(campaigns, recipients, attempts, trunk, stub, stub, clock, ids)
+    trunk: DialProvider = FakeTrunk() if env.campaign_dial_provider == "fake" else build_talko_provider(env)
+    billing: Any = stub if env.campaign_dial_provider == "fake" else build_wallet_billing()
+    dialer = Dialer(campaigns, recipients, attempts, trunk, stub, billing, clock, ids)
     loop = WorkerLoop(
         f"worker-{uuid.uuid4().hex[:8]}",
         campaigns,
@@ -66,6 +61,7 @@ async def main() -> None:
         clock,
         ids,
         env.campaign_claim_batch,
+        OutcomeProcessor(attempts, recipients, billing, clock),
     )
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):

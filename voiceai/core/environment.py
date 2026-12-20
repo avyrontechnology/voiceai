@@ -117,7 +117,9 @@ class Environment(BaseModel):
     #: `/api/v1/campaigns`; `*` enables everyone. Empty (default) keeps the surface invisible (404).
     campaigns_v2_tenants: str = ""
     #: Campaign worker (spec 0084): rows claimed per tick, idle poll interval, and dial provider.
-    #: Only `fake` exists until spec 0085 adds the Talko `external_ref`; the worker refuses anything else.
+    #: `fake` (default) or `talko` (real PlaceCall with external_ref); the worker refuses anything else.
+    #: Comma-separated Talko webhook signing secrets accepted by `POST /campaigns/outcomes` (empty = reject all).
+    campaign_outcome_secrets: str = ""
     campaign_claim_batch: int = 200
     campaign_poll_seconds: float = 1.0
     campaign_dial_provider: str = "fake"

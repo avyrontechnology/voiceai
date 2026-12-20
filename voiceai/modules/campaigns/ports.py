@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
-from voiceai.modules.campaigns.constants import AttemptState, CampaignStatus, RecipientStatus
+from voiceai.modules.campaigns.constants import AttemptState, BillingState, CampaignStatus, RecipientStatus
 from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
 
 
@@ -44,7 +44,9 @@ class IdGenerator(Protocol):
 class DialProvider(Protocol):
     """Place one call. Raise on timeout/unknown: the caller treats that as `unknown`, never retries."""
 
-    async def place_call(self, *, to_e164: str, from_did: str | None, external_ref: str, agent_id: str) -> DialResult:
+    async def place_call(
+        self, *, to_e164: str, from_did: str | None, external_ref: str, agent_id: str, partner_id: str
+    ) -> DialResult:
         """Place call."""
         ...
 
@@ -130,6 +132,18 @@ class AttemptStore(Protocol):
     async def open_for_recipient(self, recipient_id: str) -> list[Attempt]:
         """Open for recipient."""
 
+    async def get(self, attempt_id: str) -> Attempt | None:
+        """Get."""
+
+    async def cas_billing(self, attempt_id: str, *, expected: BillingState, new: BillingState, **fields: Any) -> bool:
+        """Compare-and-set the money state of an attempt."""
+
+    async def stale(self, state: AttemptState, before: datetime, limit: int) -> list[Attempt]:
+        """Attempts in `state` started before `before` (the reconciler's work list)."""
+
+    async def billing_due(self, before: datetime, limit: int) -> list[Attempt]:
+        """Answered attempts whose charge is still `pending`, resolved before `before`."""
+
 
 class LeaseStore(Protocol):
     """Shard leases with fencing tokens (Redis SET NX PX in production)."""
@@ -144,11 +158,41 @@ class LeaseStore(Protocol):
         """Release."""
 
 
+@dataclass(frozen=True)
+class ChargeResult:
+    """What console-core did with a charge: `charged` False means nothing was billable (no transaction)."""
+
+    charged: bool
+    transaction_id: str | None = None
+
+
+class BillingRejected(Exception):
+    """Definite, non-retryable billing refusal (no wallet, insufficient balance)."""
+
+
 class BillingPort(Protocol):
-    """Pre-dial affordability (real in Phase 2; allow-all stub until then)."""
+    """Pre-dial affordability plus the idempotent per-call charge."""
 
     async def can_afford(self, campaign: Campaign) -> bool:
         """Can afford."""
+
+    async def charge_call(self, *, partner_id: str, charge_ref: str, talk_seconds: int) -> ChargeResult:
+        """Charge once per `charge_ref` (replays return the original). Raise BillingRejected or any other error."""
+
+
+@dataclass(frozen=True)
+class OutcomeReport:
+    """A call's final result as reported by the carrier side."""
+
+    state: AttemptState
+    talk_seconds: int = 0
+
+
+class OutcomeSource(Protocol):
+    """Pull path for outcomes the webhook never delivered (the reconciler's carrier lookup)."""
+
+    async def fetch(self, attempt: Attempt) -> OutcomeReport | None:
+        """The final outcome, or None when the carrier cannot tell yet."""
 
 
 class CompliancePolicy(Protocol):

@@ -88,6 +88,7 @@ PINNED_ROUTES: frozenset[str] = frozenset(
         "GET /api/v1/campaigns/{campaign_id}",
         "GET /api/v1/campaigns/{campaign_id}/recipients",
         "POST /api/v1/campaigns",
+        "POST /api/v1/campaigns/outcomes",
         "POST /api/v1/campaigns/{campaign_id}/recipients/uploads",
         "POST /api/v1/campaigns/{campaign_id}/recipients/uploads/{upload_id}/complete",
         "POST /api/v1/campaigns/{campaign_id}/{action}",

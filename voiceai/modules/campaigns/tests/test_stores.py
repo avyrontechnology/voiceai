@@ -130,6 +130,33 @@ async def test_attempt_store_unique_cas_and_open_listing(stores):
     assert await atts.open_for_recipient("r1") == []
 
 
+async def test_attempt_get_billing_cas_and_reconciler_work_lists(stores):
+    atts = stores[2]
+    old, new = NOW - timedelta(hours=2), NOW - timedelta(minutes=1)
+    await atts.insert(Attempt(attempt_id="a1", recipient_id="r1", campaign_id="c1", started_at=old, partner_id="p"))
+    await atts.insert(Attempt(attempt_id="a2", recipient_id="r2", campaign_id="c1", started_at=new, partner_id="p"))
+    assert (await atts.get("a1")).partner_id == "p" and await atts.get("zz") is None
+    for aid in ("a1", "a2"):
+        await atts.cas_state(aid, expected=C.AttemptState.RESERVED, new=C.AttemptState.ACCEPTED)
+    assert [a.attempt_id for a in await atts.stale(C.AttemptState.ACCEPTED, NOW - timedelta(hours=1), 10)] == ["a1"]
+    assert await atts.stale(C.AttemptState.UNKNOWN, NOW, 10) == []
+    assert await atts.cas_state(
+        "a1",
+        expected=C.AttemptState.ACCEPTED,
+        new=C.AttemptState.ANSWERED,
+        billing_state=C.BillingState.PENDING,
+        talk_seconds=33,
+        outcome_at=old,
+    )
+    assert [a.attempt_id for a in await atts.billing_due(NOW, 10)] == ["a1"]
+    assert await atts.billing_due(old - timedelta(hours=1), 10) == []
+    assert await atts.cas_billing("a1", expected=C.BillingState.PENDING, new=C.BillingState.CHARGED, charge_txn_id="t1")
+    assert not await atts.cas_billing("a1", expected=C.BillingState.PENDING, new=C.BillingState.FAILED)
+    done = await atts.get("a1")
+    assert done.billing_state == C.BillingState.CHARGED and done.charge_txn_id == "t1" and done.talk_seconds == 33
+    assert await atts.billing_due(NOW, 10) == []
+
+
 async def test_upload_store_roundtrips_bytes_and_error_tuples(stores):
     ups = stores[3]
     s = UploadSession(

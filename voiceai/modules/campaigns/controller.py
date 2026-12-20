@@ -146,3 +146,18 @@ async def campaign_action(
         return success_response(await service.act(campaign_id, action, p.tenant_id, p.user_id))
     except AppError as exc:
         return error_response(exc)
+
+
+@router.post(C.OUTCOMES_PATH)
+@inject
+async def receive_outcome(request: Request, service: ServiceDep) -> JSONResponse:
+    """Talko `call.completed` webhook. Authenticated by HMAC only (no session); body is the signed raw bytes."""
+    body = await request.body()
+    try:
+        return success_response(
+            await service.receive_outcome(
+                body, request.headers.get(C.SIGNATURE_HEADER, ""), request.headers.get(C.EVENT_ID_HEADER)
+            )
+        )
+    except AppError as exc:
+        return error_response(exc)

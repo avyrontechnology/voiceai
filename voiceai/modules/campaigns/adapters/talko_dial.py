@@ -57,3 +57,12 @@ class TalkoDialProvider:
                 return DialRejected(reason)
             raise  # unknown outcome (timeout, unavailable, internal): the dialer records `unknown`
         return DialAccepted(call_id=str(response.get("call_id") or ""))
+
+
+def build_talko_provider(env: Any) -> TalkoDialProvider:
+    """Real carrier path over Talko gRPC (needs TALKO_GRPC_HOST); lazy import binds the channel to the running loop."""
+    if not env.talko_grpc_host:
+        raise SystemExit("CAMPAIGN_DIAL_PROVIDER=talko needs TALKO_GRPC_HOST")
+    from voiceai.grpc_client.client_services.partner_telephony_client import get_talko_partner_telephony_client
+
+    return TalkoDialProvider(get_talko_partner_telephony_client())

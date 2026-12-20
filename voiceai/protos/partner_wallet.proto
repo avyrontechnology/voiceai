@@ -18,6 +18,14 @@ service WalletRPCService {
     ) returns (
         WalletDebitResponse
     );
+
+    // Server-side priced, idempotent per-call charge: the caller sends usage
+    // (duration), console-core prices it from the partner's billing config.
+    rpc WalletChargeCall (
+        WalletChargeCallRequest
+    ) returns (
+        WalletChargeCallResponse
+    );
 }
 
 
@@ -62,4 +70,36 @@ message WalletDebitResponse {
     double amount = 3;
     double remaining_balance = 4;
     bool already_charged = 5;
+}
+
+// Usage-based call charge. console-core prices the call; callers never send
+// an amount. Idempotent per (wallet, call_id).
+message WalletChargeCallRequest {
+    string partner_id = 1;
+    // Product that incurred the charge, e.g. "obotaai".
+    string service_name = 2;
+    string call_id = 3;
+    // Connected (talk) seconds. 0 means the call never connected: not billed.
+    double duration_seconds = 4;
+    string description = 5;
+}
+
+enum ChargeOutcome {
+    CHARGE_OUTCOME_UNSPECIFIED = 0;
+    CHARGED = 1;
+    // Same (wallet, call_id) was charged before; original returned, no debit.
+    ALREADY_CHARGED = 2;
+    // duration_seconds <= 0: nothing to bill, no transaction.
+    NOT_CONNECTED = 3;
+    // Priced amount is 0.00 (rate 0 or rounds to zero): no transaction.
+    ZERO_AMOUNT = 4;
+}
+
+message WalletChargeCallResponse {
+    ChargeOutcome outcome = 1;
+    string transaction_id = 2;
+    double amount = 3;
+    double remaining_balance = 4;
+    double billed_seconds = 5;
+    double billed_minutes = 6;
 }

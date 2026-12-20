@@ -99,3 +99,17 @@ RECONCILE_EVERY_TICKS = 300
 
 EXTERNAL_REF_MAX = 64
 NO_PARTNER_MESSAGE = "This account is not linked to a partner, so campaigns cannot be billed"
+
+OUTCOMES_PATH = CAMPAIGNS_PATH + "/outcomes"
+SIGNATURE_HEADER = "X-Talko-Signature"
+EVENT_ID_HEADER = "X-Talko-Event-Id"
+OUTCOME_TOLERANCE_SECONDS = 300
+OUTCOME_BODY_MAX_BYTES = 256 * 1024
+MISSED_STATUSES = frozenset({"missed", "no_answer", "noanswer", "busy", "not_answered"})
+RECONCILE_AFTER_MINUTES = 15
+GIVE_UP_AFTER_MINUTES = 6 * 60
+CHARGE_RETRY_SECONDS = 60
+SIGNATURE_MESSAGE = "Invalid webhook signature"
+BAD_OUTCOME_MESSAGE = "Unreadable outcome payload"
+DEFERRED_MESSAGE = "Dial still in flight; retry shortly"
+OUTCOME_RECONCILE_EVERY_TICKS = 30

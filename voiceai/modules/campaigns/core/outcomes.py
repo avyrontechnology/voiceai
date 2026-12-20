@@ -1,0 +1,143 @@
+"""Outcome ingestion: webhook signature, call classification, attempt/recipient resolution and charging.
+
+Pure given the ports. Every write is a compare-and-set, so a webhook replay, a reconciler pass and a
+crash at any point converge on one result and at most one charge.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from voiceai.common.logger import get_logger
+from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.models import Attempt
+from voiceai.modules.campaigns.ports import (
+    AttemptStore,
+    BillingPort,
+    BillingRejected,
+    Clock,
+    OutcomeReport,
+    RecipientStore,
+)
+
+logger: logging.Logger = get_logger(C.MODULE_NAME)
+RESOLVABLE = (C.AttemptState.ACCEPTED, C.AttemptState.UNKNOWN)
+
+
+def verify_signature(secrets: Sequence[str], header: str, body: bytes, now: datetime) -> bool:
+    """Check Talko's `t=<unix>,v1=<hex>` header: HMAC-SHA256 over `"<t>.<body>"`, constant time, bounded skew."""
+    parts = dict(item.split("=", 1) for item in header.split(",") if "=" in item)
+    stamp, given = parts.get("t", ""), parts.get("v1", "")
+    if not stamp.isdigit() or not given:
+        return False
+    if abs(now.timestamp() - int(stamp)) > C.OUTCOME_TOLERANCE_SECONDS:
+        return False
+    message = stamp.encode() + b"." + body
+    ok = False
+    for secret in secrets:  # no early exit: timing must not reveal which secret matched
+        expected = hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+        ok |= hmac.compare_digest(expected, given)
+    return ok
+
+
+def classify(call_status: str | None, talk_time: object) -> OutcomeReport:
+    """Map Talko's call status to an attempt outcome; only answered calls with talk time are billable."""
+    seconds = int(talk_time) if isinstance(talk_time, (int, float)) and talk_time > 0 else 0
+    status = (call_status or "").lower()
+    if status == "answered":
+        return OutcomeReport(C.AttemptState.ANSWERED if seconds else C.AttemptState.MISSED, seconds)
+    if status in C.MISSED_STATUSES:
+        return OutcomeReport(C.AttemptState.MISSED, 0)
+    return OutcomeReport(C.AttemptState.FAILED, 0)
+
+
+@dataclass
+class OutcomeProcessor:
+    """Applies outcomes and settles charges."""
+
+    attempts: AttemptStore
+    recipients: RecipientStore
+    billing: BillingPort
+    clock: Clock
+
+    async def apply(self, attempt_id: str, report: OutcomeReport, event_id: str | None = None) -> str:
+        """Returns `ignored` (unknown ref), `deferred` (dial still in flight), `duplicate` or `applied`."""
+        attempt = await self.attempts.get(attempt_id)
+        if attempt is None:
+            return "ignored"
+        if attempt.state == C.AttemptState.RESERVED:
+            return "deferred"
+        won = False
+        for expected in RESOLVABLE:
+            won = await self.attempts.cas_state(
+                attempt_id,
+                expected=expected,
+                new=report.state,
+                talk_seconds=report.talk_seconds,
+                outcome_at=self.clock.now(),
+                outcome_event_id=event_id,
+                billing_state=(
+                    C.BillingState.PENDING if report.state == C.AttemptState.ANSWERED else C.BillingState.NOT_APPLICABLE
+                ),
+            )
+            if won:
+                break
+        if not won:
+            return "duplicate"
+        target = C.RecipientStatus.ANSWERED if report.state == C.AttemptState.ANSWERED else C.RecipientStatus.FAILED
+        for expected_status in (C.RecipientStatus.AWAITING_OUTCOME, C.RecipientStatus.DIALING):
+            if await self.recipients.cas(
+                attempt.recipient_id, expected=expected_status, token=None, new=target, lease_until=None
+            ):
+                break
+        if report.state == C.AttemptState.ANSWERED:
+            await self.settle(await self.attempts.get(attempt_id) or attempt)
+        return "applied"
+
+    async def settle(self, attempt: Attempt) -> None:
+        """Charge a pending attempt once; transient errors leave it pending for the reconciler."""
+        if attempt.billing_state != C.BillingState.PENDING:
+            return
+        try:
+            result = await self.billing.charge_call(
+                partner_id=attempt.partner_id, charge_ref=attempt.attempt_id, talk_seconds=attempt.talk_seconds
+            )
+        except BillingRejected:
+            await self.attempts.cas_billing(
+                attempt.attempt_id, expected=C.BillingState.PENDING, new=C.BillingState.FAILED
+            )
+            logger.warning("campaign charge refused", extra={"attempt_id": attempt.attempt_id})
+            return
+        except Exception:  # why: wallet/transport trouble is retryable; the charge is idempotent per attempt
+            logger.warning("campaign charge failed, will retry", extra={"attempt_id": attempt.attempt_id})
+            return
+        await self.attempts.cas_billing(
+            attempt.attempt_id,
+            expected=C.BillingState.PENDING,
+            new=C.BillingState.CHARGED if result.charged else C.BillingState.NOT_APPLICABLE,
+            charge_txn_id=result.transaction_id,
+        )
+
+    async def reconcile(self, source: object | None, batch: int = 200) -> int:
+        """Resolve stale `accepted` attempts, give up as `unknown`, and retry pending charges."""
+        now = self.clock.now()
+        touched = 0
+        for attempt in await self.attempts.stale(
+            C.AttemptState.ACCEPTED, now - timedelta(minutes=C.RECONCILE_AFTER_MINUTES), batch
+        ):
+            report = await source.fetch(attempt) if source is not None else None  # type: ignore[attr-defined]
+            if report is not None:
+                touched += await self.apply(attempt.attempt_id, report) == "applied"
+            elif attempt.started_at and attempt.started_at < now - timedelta(minutes=C.GIVE_UP_AFTER_MINUTES):
+                touched += await self.attempts.cas_state(
+                    attempt.attempt_id, expected=C.AttemptState.ACCEPTED, new=C.AttemptState.UNKNOWN
+                )
+        for attempt in await self.attempts.billing_due(now - timedelta(seconds=C.CHARGE_RETRY_SECONDS), batch):
+            await self.settle(attempt)
+            touched += 1
+        return touched
