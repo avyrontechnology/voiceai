@@ -8,7 +8,7 @@
 
 A partner today needs to know which of three key systems to use, and revoking or auditing a
 key means visiting up to three places. Make **console-core the single place keys are created,
-listed, rotated and revoked**, have Talko validate by asking console-core (short cache), keep the OtobaAI engine
+listed, rotated and revoked**, have Talko validate by asking console-core on every request, keep the OtobaAI engine
 validating its own keys locally with a view-only mirror in the registry, and remove the need for a partner to paste a Talko key into OtobaAI at all:
 "Connect Talko" becomes one button that uses the partner's existing login.
 
@@ -39,14 +39,14 @@ and logs the first 10 characters on validate; (3) a key valid in one system is u
 - Replacing user login/sessions (already central).
 - Changing the engine's per-user scoped keys into partner keys. Those stay user-owned; this spec only
   makes their **registry and revocation** visible centrally (phase 3).
-- Removing Talko's local validation or Redis cache. Central ownership, local enforcement.
+- Removing Talko's own `tkp_live_` validation. Central ownership; Talko enforces locally for its own keys.
 - Billing, DID assignment, campaigns behaviour.
 - A key-management UI redesign beyond "list / create / revoke" in console-core-ui.
 
 ## Design
 
 **One issuer, one authority for Talko.** console-core owns the key record. Talko validates by asking
-console-core (gRPC `ValidateApiKey`), with a short Redis cache for speed. The engine keeps validating
+console-core (gRPC `ValidateApiKey`), on every request (there is no cache; see item 3). The engine keeps validating
 its own `sk_live_` keys locally; those are mirrored into the registry view-only.
 
 1. **Key format (new keys):** `ck_<env>_<id>_<secret>`; `<id>` is a short public key id,
@@ -56,13 +56,17 @@ its own `sk_live_` keys locally; those are mirrored into the registry view-only.
 2. **Record (console-core):** `id`, `partner_id`, `key_hash`, `key_prefix`, `label`, `scopes[]`
    (e.g. `talko:*`, `obotaai:*`), `audiences[]` (`talko`, `obotaai`), `expires_at`, `is_active`,
    `revoked_at`, `created_by`, `last_used_at`, `legacy_kind` (`console`|`talko`|null).
-3. **Validation (decision 1: Talko asks console-core):** Talko calls `ValidateApiKey` and caches
-   the result in Redis. Cache TTL **60 s**, and console-core emits `api_key.revoked` so Talko deletes
-   the cached entry at once; worst-case revocation latency is the TTL. **Consequence to accept:** if
-   console-core is down, Talko cannot validate uncached keys. Mitigations: cache stays valid for its
-   TTL; alert on gRPC errors; console-core gets an availability target (proposed 99.9%) because it is
-   now on Talko's call path. No stale-on-error serving unless the owner later asks for it.
-   The engine's own keys stay local; they are pushed to console-core as view-only records (item 7).
+3. **Validation (decision 1: Talko asks console-core):** Talko calls `ValidateApiKey` on every
+   request. **Verified 2026-12-21: there is no key cache today.** Talko reads `api_key:{key}` from the
+   shared `console-redis`, but nothing in Talko or console-core ever writes it (0 matching entries on the
+   server; history: only the read exists). So revocation in console-core already takes effect on the
+   next Talko request and **no invalidation event is needed**. If latency ever requires a cache, it must
+   be keyed by `sha256(key)` (never the raw key) with a short TTL, and only then add an
+   `api_key.revoked` event to drop entries; that is deliberately not built now.
+   **Consequence to accept:** console-core is on Talko's call path for every request, so if it is down
+   Talko cannot validate keys. Mitigations: alert on gRPC errors; an availability target (proposed
+   99.9%) for console-core. No stale-on-error serving unless the owner later asks for it.
+   The engine's own keys stay local; they are mirrored to console-core view-only (item 7).
 
 4. **Scopes and audience are enforced by the verifier**, not trusted from the caller. A key scoped
    `talko:*` presented to the engine is rejected.
@@ -92,7 +96,7 @@ console-core (owner of new routes; files under `src/components/api_key/`):
 - Internal: `POST /internal/api-keys/issue-for-link` (service-to-service only) for design item 5.
 
 talko: `src/middlewares/authentication.py` gains a third branch for `ck_*` keys that calls
-`ValidateApiKey` with the Redis cache; existing branches untouched; no local index.
+`ValidateApiKey` per request; existing branches untouched; no local index, no cache.
 voiceai: `voiceai/platform/auth.py` accepts `ck_*` for `obotaai` audience; new
 `POST /talko/partners/link` under `voiceai/modules/voice/` (exact files fixed in the architect pass).
 obotaai-ui: Numbers page "Connect Talko" becomes one button + progress; paste form moves under
@@ -113,12 +117,11 @@ obotaai-ui: Numbers page "Connect Talko" becomes one button + progress; paste fo
 - Hash-only storage everywhere; raw key shown once. Remove plaintext `key` and the 10-char log line
   (`repositories.py:validate_api_key`) in phase 2.
 - Constant-time compare on hash; never log raw keys or full hashes (prefix only).
-- Event channel (cache invalidation only) is internal-network only, authenticated; no secrets in events.
 - Link flow: service-to-service credential comes from env (`core.environment`), never from the UI;
   issue only for the caller's own partner; short TTL (30 days, auto-rotated); audit-log every
   issue/revoke with actor and partner.
 - Revocation is the key property: tested end to end (revoke in console-core → rejected by Talko
-  within the cache TTL, engine within its mirror push).
+  on the next request; engine keys follow the engine's own revoke).
 - Rate limit and brute-force: 401s are rate-limited per source IP; verifier never reveals whether a
   key id exists.
 - SSRF: engine→console-core and engine→Talko calls use `is_safe_outbound_url` + timeouts.
@@ -126,7 +129,7 @@ obotaai-ui: Numbers page "Connect Talko" becomes one button + progress; paste fo
 
 ## Architecture delta
 
-New trust boundary: Talko→console-core on every uncached call (new availability dependency), plus
+New trust boundary: Talko→console-core on every request (availability dependency), plus
 the engine→console-core issue-for-link and mirror calls. An archify diagram under `docs/architecture/` is required
 before implementation; not yet drawn.
 
@@ -151,14 +154,13 @@ additive until the plaintext drop, which is gated behind a verified dump.
 
 - console-core: service/repository unit tests (create/rotate/revoke/expiry/scope), event emission,
   migration backfill test on a copy of real-shaped data.
-- talko / voiceai: verifier tests (valid, revoked, expired, wrong audience, wrong scope, cache hit,
-  cache invalidated by event, console-core unreachable → uncached key rejected, cached key still ok).
+- talko / voiceai: verifier tests (valid, revoked, expired, wrong audience, wrong scope, audience match/mismatch,
+  console-core unreachable → key rejected).
 - Contract test: one fixture of `api_key.v1` consumed by all three codebases.
 - End-to-end (offline, docker compose): create → use on Talko and engine → revoke → both reject
   within target; link flow issues a key only for the caller's own partner (negative test: forged
   partner id rejected).
-- Load: Talko call path with warm cache adds no network call; cold-cache gRPC latency measured and
-  console-core load at expected call volume checked.
+- Load: gRPC `ValidateApiKey` latency measured and console-core load at expected Talko request volume checked.
 - UI: Connect Talko one-button states (loading, success with N numbers, no DIDs, failure).
 - Coverage ≥ 85% on touched modules.
 
@@ -173,7 +175,7 @@ console-core: `poetry run pytest`; talko: `venv/bin/python -m pytest`; obotaai-u
 
 ## Decisions (owner, 2026-12-21)
 
-1. Talko asks console-core each time (short cache). Talko independence from console-core is **not**
+1. Talko asks console-core each time (no cache today; add a hash-keyed short-TTL cache only if latency demands it). Talko independence from console-core is **not**
    required. This makes console-core a hard dependency of Talko calls; see design item 3.
 2. The engine may hold a service credential to console-core, in server env only.
 3. Engine `sk_live_` keys are mirrored into the central registry, view-only.
@@ -184,15 +186,16 @@ console-core: `poetry run pytest`; talko: `venv/bin/python -m pytest`; obotaai-u
 - Is any external customer already integrated with `tkp_live_` or 64-hex keys? Their raw values must
   never change; confirm no one relies on the plaintext console column.
 - Rate-limit values per audience **(assumed)** keep today's 120/min; confirm.
-- Cache TTL 60 s and the console-core availability target are proposals, not measured.
+- The console-core availability target (99.9%) is a proposal, not measured.
 
 ## Burn-down
 
 - [ ] Architect pass on this spec; close the remaining open items
 - [ ] archify diagram of the new boundary
 - [ ] Phase 1 console-core API + events
-- [ ] Phase 1 Talko (gRPC + cache) and engine branches behind flag
-- [ ] Engine key mirror
+- [x] Phase 1 Talko audience check and engine audience check (branches pushed, not merged)
+- [x] Engine key mirror (flagged off, branches pushed, not merged)
+- [x] ~~Cache invalidation event~~ not needed: no cache exists (see design item 3)
 - [ ] Phase 2 mirror job, then plaintext drop (after dump)
 - [ ] Phase 3 link endpoint + one-button UI
 - [ ] Phase 4 management cut-over
