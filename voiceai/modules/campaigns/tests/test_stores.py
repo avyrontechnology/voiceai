@@ -247,3 +247,35 @@ async def test_in_flight_counts_hold_only_reserved_and_accepted(stores):
     await atts.cas_state("f0", expected=C.AttemptState.ACCEPTED, new=C.AttemptState.ANSWERED)
     await atts.cas_state("f1", expected=C.AttemptState.RESERVED, new=C.AttemptState.UNKNOWN)
     assert await atts.count_in_flight(campaign_id="c1") == 0 and await atts.count_in_flight(from_did="d1") == 1
+
+
+async def test_attempt_summary_and_recipient_history_contract(stores):
+    atts = stores[2]
+    t0 = NOW
+    for i, (state, disp, talk) in enumerate(
+        [
+            (C.AttemptState.ANSWERED, "answered", 30),
+            (C.AttemptState.MISSED, "no_answer", 0),
+            (C.AttemptState.ACCEPTED, None, 0),
+        ]
+    ):
+        await atts.insert(
+            Attempt(
+                attempt_id=f"s{i}",
+                recipient_id="rx" if i < 2 else "ry",
+                campaign_id="c1",
+                started_at=t0 + timedelta(minutes=i),
+            )
+        )
+        await atts.cas_state(f"s{i}", expected=C.AttemptState.RESERVED, new=C.AttemptState.ACCEPTED)
+        if state != C.AttemptState.ACCEPTED:
+            await atts.cas_state(
+                f"s{i}", expected=C.AttemptState.ACCEPTED, new=state, disposition=disp, talk_seconds=talk
+            )
+    await atts.insert(Attempt(attempt_id="other", recipient_id="rz", campaign_id="c2"))
+    s = await atts.summary("c1")
+    assert s.total == 3 and s.talk_seconds == 30
+    assert s.by_state == {"answered": 1, "missed": 1, "accepted": 1}
+    assert s.by_disposition == {"answered": 1, "no_answer": 1, "in_flight": 1}
+    assert [a.attempt_id for a in await atts.list_for_recipient("rx")] == ["s0", "s1"]
+    assert (await atts.summary("nope")).total == 0

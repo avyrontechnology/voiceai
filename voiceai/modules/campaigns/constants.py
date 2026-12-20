@@ -138,3 +138,7 @@ SKIP_NO_TENANT = "no_tenant"
 LINE_WAIT_SECONDS = 5
 DEFAULT_PARTNER_MAX_CONCURRENCY = 200
 DEFAULT_LINE_CAPACITY = 5
+DISPOSITION_VERSION = 1
+REPORT_PATH = "/campaigns/{campaign_id}/report"
+TIMELINE_PATH = "/campaigns/{campaign_id}/recipients/{recipient_id}/timeline"
+MAX_RAW_FIELD = 256

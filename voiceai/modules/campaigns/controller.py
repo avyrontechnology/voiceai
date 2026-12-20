@@ -76,6 +76,32 @@ async def dnc_list(
         return error_response(exc)
 
 
+@router.get(C.REPORT_PATH)
+@inject
+async def campaign_report(
+    campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Honest report for one campaign (`platform:read`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
+    try:
+        return success_response(await service.report(campaign_id, p.tenant_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.get(C.TIMELINE_PATH)
+@inject
+async def recipient_timeline(
+    campaign_id: str, recipient_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """One recipient's attempts, outcomes, billing and recording link (`platform:read`)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
+    try:
+        return success_response(await service.timeline(campaign_id, recipient_id, p.tenant_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
 @router.get(C.CAMPAIGN_ITEM_PATH)
 @inject
 async def read_campaign(campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:

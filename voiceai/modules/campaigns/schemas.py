@@ -9,7 +9,16 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from voiceai.modules.campaigns import constants as C
 
-__all__ = ["CampaignCreate", "CampaignView", "ChunkResult", "DncBody", "RecipientView", "UploadComplete", "UploadView"]
+__all__ = [
+    "CampaignCreate",
+    "AttemptView",
+    "CampaignView",
+    "ChunkResult",
+    "DncBody",
+    "RecipientView",
+    "UploadComplete",
+    "UploadView",
+]
 
 
 class CampaignCreate(BaseModel):
@@ -109,3 +118,21 @@ class DncBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     phones: list[str] = Field(min_length=1, max_length=C.MAX_DNC_BATCH)
+
+
+class AttemptView(BaseModel):
+    """One attempt as shown on a recipient's timeline."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    attempt_id: str
+    state: C.AttemptState
+    disposition: str | None = None
+    started_at: datetime | None = None
+    outcome_at: datetime | None = None
+    talk_seconds: int = 0
+    total_seconds: int = 0
+    billing_state: C.BillingState = C.BillingState.NOT_APPLICABLE
+    reason: str | None = None
+    hangup_cause: str | None = None
+    recording_url: str | None = None

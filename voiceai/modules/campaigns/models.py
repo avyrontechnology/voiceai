@@ -68,3 +68,10 @@ class Attempt(BaseFields):
     charge_txn_id: str | None = None
     outcome_at: datetime | None = None
     outcome_event_id: str | None = None
+    disposition: str | None = None
+    disposition_version: int = 0
+    raw_status: str | None = None
+    hangup_cause: str | None = None
+    hangup_by: str | None = None
+    total_seconds: int = 0
+    recording_url: str | None = None

@@ -9,7 +9,8 @@ from typing import Any
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.core.ingest import normalize_phone, parse_chunk
-from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor, classify, verify_signature
+from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor, classify, outcome_detail, verify_signature
+from voiceai.modules.campaigns.core.report import build_report
 from voiceai.modules.campaigns.core.scheduler import estimate_eta
 from voiceai.modules.campaigns.errors import (
     CampaignConflictError,
@@ -19,7 +20,7 @@ from voiceai.modules.campaigns.errors import (
     CampaignUnavailableError,
 )
 from voiceai.modules.campaigns.exceptions import ensure_campaign_found
-from voiceai.modules.campaigns.helpers import wire_campaign, wire_recipient
+from voiceai.modules.campaigns.helpers import wire_attempt, wire_campaign, wire_recipient
 from voiceai.modules.campaigns.models import Campaign
 from voiceai.modules.campaigns.ports import Clock, IdGenerator, PartnerResolver, UploadSession
 from voiceai.modules.campaigns.repository import CampaignsRepository
@@ -190,7 +191,7 @@ class CampaignsService:
         try:
             payload = json.loads(body)
             ref = payload.get("external_ref")
-            report = classify(payload.get("call_status"), payload.get("talk_time"))
+            report = classify(payload.get("call_status"), payload.get("talk_time"), outcome_detail(payload))
         except (ValueError, AttributeError) as exc:
             raise CampaignInvalidError(C.BAD_OUTCOME_MESSAGE) from exc
         if not isinstance(ref, str) or not ref:
@@ -219,3 +220,19 @@ class CampaignsService:
         """One page of the tenant's list."""
         self._gate(tenant_id)
         return await self._repo.dnc.list_page(tenant_id, after, min(max(limit, 1), 500))
+
+    async def report(self, campaign_id: str, tenant_id: str) -> dict[str, Any]:  # why: wire payload is JSON-shaped
+        """Honest report: every number is computed from stored rows, with its denominator and consistency checks."""
+        campaign = await self._own(campaign_id, tenant_id)
+        recipients = await self._repo.recipients.exact_counts(campaign.campaign_id)
+        attempts = await self._repo.attempts.summary(campaign.campaign_id)
+        return build_report(campaign.campaign_id, recipients, attempts, self._clock.now())
+
+    async def timeline(self, campaign_id: str, recipient_id: str, tenant_id: str) -> dict[str, Any]:
+        """One recipient's attempts in order, with outcome, billing and recording link."""
+        await self._own(campaign_id, tenant_id)
+        recipient = await self._repo.recipients.get(recipient_id)
+        if recipient is None or recipient.campaign_id != campaign_id:
+            raise CampaignNotFoundError(C.DISABLED_MESSAGE)
+        rows = await self._repo.attempts.list_for_recipient(recipient_id)
+        return {"recipient": wire_recipient(recipient), "attempts": [wire_attempt(a) for a in rows]}

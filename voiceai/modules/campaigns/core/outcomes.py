@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.core.disposition import disposition
 from voiceai.modules.campaigns.core.retry import Unit, park_for_retry, unit_random
 from voiceai.modules.campaigns.models import Attempt
 from voiceai.modules.campaigns.ports import (
@@ -47,15 +48,15 @@ def verify_signature(secrets: Sequence[str], header: str, body: bytes, now: date
     return ok
 
 
-def classify(call_status: str | None, talk_time: object) -> OutcomeReport:
+def classify(call_status: str | None, talk_time: object, detail: dict[str, str | int] | None = None) -> OutcomeReport:
     """Map Talko's call status to an attempt outcome; only answered calls with talk time are billable."""
     seconds = int(talk_time) if isinstance(talk_time, (int, float)) and talk_time > 0 else 0
     status = (call_status or "").lower()
     if status == "answered":
-        return OutcomeReport(C.AttemptState.ANSWERED if seconds else C.AttemptState.MISSED, seconds)
+        return OutcomeReport(C.AttemptState.ANSWERED if seconds else C.AttemptState.MISSED, seconds, detail or {})
     if status in C.MISSED_STATUSES:
-        return OutcomeReport(C.AttemptState.MISSED, 0)
-    return OutcomeReport(C.AttemptState.FAILED, 0)
+        return OutcomeReport(C.AttemptState.MISSED, 0, detail or {})
+    return OutcomeReport(C.AttemptState.FAILED, 0, detail or {})
 
 
 @dataclass
@@ -85,6 +86,14 @@ class OutcomeProcessor:
                 talk_seconds=report.talk_seconds,
                 outcome_at=self.clock.now(),
                 outcome_event_id=event_id,
+                disposition=disposition(
+                    report.state,
+                    report.talk_seconds,
+                    str(report.detail.get("raw_status", "")),
+                    str(report.detail.get("hangup_cause", "")),
+                ),
+                disposition_version=C.DISPOSITION_VERSION,
+                **report.detail,
                 billing_state=(
                     C.BillingState.PENDING if report.state == C.AttemptState.ANSWERED else C.BillingState.NOT_APPLICABLE
                 ),
@@ -165,3 +174,19 @@ class OutcomeProcessor:
             await self.settle(attempt)
             touched += 1
         return touched
+
+
+def outcome_detail(payload: dict[str, object]) -> dict[str, str | int]:
+    """Raw carrier fields worth keeping on the attempt (bounded; recording links must be https)."""
+    out: dict[str, str | int] = {}
+    for src, dst in (("call_status", "raw_status"), ("hangup_cause", "hangup_cause"), ("hangup_by", "hangup_by")):
+        value = payload.get(src)
+        if isinstance(value, str) and value:
+            out[dst] = value[: C.MAX_RAW_FIELD]
+    total = payload.get("total_call_duration")
+    if isinstance(total, (int, float)) and total > 0:
+        out["total_seconds"] = int(total)
+    url = payload.get("call_recording")
+    if isinstance(url, str) and url.startswith("https://") and len(url) <= 1024:
+        out["recording_url"] = url
+    return out

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from voiceai.modules.campaigns.models import Campaign, Recipient
-from voiceai.modules.campaigns.schemas import CampaignView, RecipientView
+from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
+from voiceai.modules.campaigns.schemas import AttemptView, CampaignView, RecipientView
 
 
 def wire_campaign(
@@ -20,3 +20,8 @@ def wire_campaign(
 def wire_recipient(recipient: Recipient) -> dict[str, Any]:  # why: wire payloads are JSON-shaped
     """Shape one recipient for a response."""
     return RecipientView.model_validate(recipient).model_dump(mode="json")
+
+
+def wire_attempt(attempt: Attempt) -> dict[str, Any]:  # why: wire payloads are JSON-shaped
+    """Shape one attempt for the per-recipient timeline."""
+    return AttemptView.model_validate(attempt).model_dump(mode="json")

@@ -13,7 +13,7 @@ MODULE: ModuleDef = ModuleDef(
     owner_squad="squad-platform",
     slack_channel="#squad-platform",
     runbook_path="voiceai/modules/campaigns/RUNBOOK.md",
-    max_lines=5600,
+    max_lines=6800,
 )
 
 __all__ = ["MODULE", "CampaignsService"]

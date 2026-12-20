@@ -9,6 +9,7 @@ from typing import Any
 from voiceai.modules.campaigns.constants import AttemptState, BillingState, CampaignStatus, RecipientStatus
 from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
 from voiceai.modules.campaigns.ports import (
+    AttemptSummary,
     BillingRejected,
     ChargeResult,
     Decision,
@@ -279,6 +280,27 @@ class MemoryAttemptStore:
         """Stale."""
         found = [a for a in self.rows.values() if a.state == state and a.started_at and a.started_at < before]
         return found[:limit]
+
+    async def summary(self, campaign_id: str) -> AttemptSummary:
+        """Aggregate every attempt of the campaign."""
+        out = AttemptSummary()
+        for a in self.rows.values():
+            if a.campaign_id != campaign_id:
+                continue
+            out.total += 1
+            out.talk_seconds += a.talk_seconds
+            for bucket, key in (
+                (out.by_state, a.state.value),
+                (out.by_disposition, a.disposition or "in_flight"),
+                (out.by_billing, a.billing_state.value),
+            ):
+                bucket[key] = bucket.get(key, 0) + 1
+        return out
+
+    async def list_for_recipient(self, recipient_id: str) -> list[Attempt]:
+        """Oldest first."""
+        rows = [a for a in self.rows.values() if a.recipient_id == recipient_id]
+        return sorted(rows, key=lambda a: a.started_at or datetime.min.replace(tzinfo=timezone.utc))
 
     async def billing_due(self, before: datetime, limit: int) -> list[Attempt]:
         """Billing due."""

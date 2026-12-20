@@ -340,3 +340,18 @@ async def test_campaign_purpose_and_window_validation():
         {"purpose": "spam"},
     ):
         assert (await c.post(P, json={**BODY, **bad})).status_code == 422, bad
+
+
+async def test_report_and_timeline_routes_are_tenant_scoped_and_flag_gated():
+    a = client(tenant="acme")
+    cid = await make(a)
+    await upload(a, cid, "phone\n9876543210\n")
+    rep = (await a.get(f"{P}/{cid}/report")).json()["data"]
+    assert rep["consistent"] and rep["recipients"]["total"] == 1 and rep["attempts"]["total"] == 0
+    rid = (await a.get(f"{P}/{cid}/recipients")).json()["data"][0]["recipient_id"]
+    tl = (await a.get(f"{P}/{cid}/recipients/{rid}/timeline")).json()["data"]
+    assert tl["recipient"]["recipient_id"] == rid and tl["attempts"] == []
+    beta = client(tenant="beta")
+    assert (await beta.get(f"{P}/{cid}/report")).status_code == 404
+    assert (await beta.get(f"{P}/{cid}/recipients/{rid}/timeline")).status_code == 404
+    assert (await a.get(f"{P}/{cid}/recipients/nope/timeline")).status_code == 404

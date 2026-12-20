@@ -12,7 +12,7 @@ from pymongo.errors import DuplicateKeyError
 from voiceai.database.constants import Collections
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
-from voiceai.modules.campaigns.ports import UploadSession
+from voiceai.modules.campaigns.ports import AttemptSummary, UploadSession
 
 ID = "_id"
 _ENSURED: set[int] = set()  # why: services are per-request; indexes are per database handle
@@ -47,6 +47,7 @@ class MongoIndexes:
         await attempts.create_index([("attempt_id", ASCENDING)], unique=True)
         await attempts.create_index([("recipient_id", ASCENDING), ("started_at", ASCENDING)])
         await attempts.create_index([("state", ASCENDING), ("started_at", ASCENDING)])
+        await attempts.create_index([("campaign_id", ASCENDING), ("state", ASCENDING), ("disposition", ASCENDING)])
         for key in ("campaign_id", "partner_id", "from_did"):
             await attempts.create_index([(key, ASCENDING), ("state", ASCENDING)])
         await attempts.create_index(
@@ -341,6 +342,34 @@ class MongoAttemptStore:
         )
         holding = [C.AttemptState.RESERVED.value, C.AttemptState.ACCEPTED.value]
         return int(await self._c.count_documents({**key, "state": {"$in": holding}}))
+
+    async def summary(self, campaign_id: str) -> AttemptSummary:
+        """One `$group` per facet over the campaign's attempts (indexed on campaign_id)."""
+        await self._ix.ensure()
+        out = AttemptSummary()
+        pipeline = [
+            {"$match": {"campaign_id": campaign_id}},
+            {
+                "$group": {
+                    "_id": {"s": "$state", "d": {"$ifNull": ["$disposition", "in_flight"]}, "b": "$billing_state"},
+                    "n": {"$sum": 1},
+                    "talk": {"$sum": {"$ifNull": ["$talk_seconds", 0]}},
+                }
+            },
+        ]
+        async for g in self._c.aggregate(pipeline):
+            key, n = g["_id"], int(g["n"])
+            out.total += n
+            out.talk_seconds += int(g["talk"])
+            for bucket, k in ((out.by_state, key["s"]), (out.by_disposition, key["d"]), (out.by_billing, key["b"])):
+                bucket[k] = bucket.get(k, 0) + n
+        return out
+
+    async def list_for_recipient(self, recipient_id: str) -> list[Attempt]:
+        """Attempts of one recipient, oldest first."""
+        await self._ix.ensure()
+        cursor = self._c.find({"recipient_id": recipient_id}).sort("started_at", ASCENDING)
+        return [_model(Attempt, d) async for d in cursor]
 
     async def billing_due(self, before: datetime, limit: int) -> list[Attempt]:
         """Answered attempts with an unfinished charge."""

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -120,6 +120,17 @@ class RecipientStore(Protocol):
         ...
 
 
+@dataclass
+class AttemptSummary:
+    """Attempt aggregates for the report, straight from stored rows."""
+
+    total: int = 0
+    by_state: dict[str, int] = field(default_factory=dict)
+    by_disposition: dict[str, int] = field(default_factory=dict)
+    by_billing: dict[str, int] = field(default_factory=dict)
+    talk_seconds: int = 0
+
+
 class AttemptStore(Protocol):
     """Attempt persistence."""
 
@@ -145,6 +156,12 @@ class AttemptStore(Protocol):
         self, *, campaign_id: str | None = None, partner_id: str | None = None, from_did: str | None = None
     ) -> int:
         """Attempts still holding a call slot (`reserved` or `accepted`), filtered by exactly one key."""
+
+    async def summary(self, campaign_id: str) -> AttemptSummary:
+        """Ground-truth aggregation of every attempt of the campaign."""
+
+    async def list_for_recipient(self, recipient_id: str) -> list[Attempt]:
+        """Every attempt of one recipient, oldest first."""
 
     async def billing_due(self, before: datetime, limit: int) -> list[Attempt]:
         """Answered attempts whose charge is still `pending`, resolved before `before`."""
@@ -191,6 +208,7 @@ class OutcomeReport:
 
     state: AttemptState
     talk_seconds: int = 0
+    detail: dict[str, str | int] = field(default_factory=dict)
 
 
 class OutcomeSource(Protocol):

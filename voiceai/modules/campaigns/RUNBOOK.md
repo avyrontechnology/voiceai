@@ -29,3 +29,9 @@
   partner total against `CAMPAIGN_PARTNER_MAX_CONCURRENCY`, then lines (`CAMPAIGN_LINE_CAPACITY` per DID).
 - Many `pending` recipients with `queue_at` a few seconds ahead and `attempt_count` 0 = waiting for a line or breaker cooldown.
 - A stuck `accepted` attempt keeps a slot until its webhook or the reconciler resolves it (see Outcomes).
+
+## Reporting (spec 0089)
+
+- `consistent: false` in a report means stored data disagrees with itself: stop and compare `attempts.by_state` to the raw rows
+  before trusting any rate. `attempts.unresolved` is calls with no outcome yet (accepted/unknown/reserved).
+- Re-run dispositions after a rule change by recomputing from the stored raw fields (`disposition_version` marks the rule set).

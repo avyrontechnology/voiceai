@@ -25,6 +25,7 @@ SOURCE_ROOTS = (
 #: that first need tenancy — never in advance.
 TENANT_ID_FLAGGED: frozenset[str] = frozenset(
     {
+        "voiceai/modules/campaigns/tests/test_capacity.py",  # spec 0088: tenant-scoped campaigns
         "voiceai/modules/campaigns/adapters/auth_partner.py",  # spec 0084: tenant-scoped campaigns
         "voiceai/modules/campaigns/adapters/memory.py",  # spec 0084: tenant-scoped campaigns
         "voiceai/modules/campaigns/adapters/mongo.py",  # spec 0084: tenant-scoped campaigns

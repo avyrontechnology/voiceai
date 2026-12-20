@@ -115,7 +115,14 @@ class Dialer:
             )
         except Exception:  # why: any error after the call may have left means the carrier might have dialed
             self.breaker.failure(self.clock.now())
-            await self._finish(attempt, recipient, C.AttemptState.UNKNOWN, C.RecipientStatus.AWAITING_OUTCOME, token)
+            await self._finish(
+                attempt,
+                recipient,
+                C.AttemptState.UNKNOWN,
+                C.RecipientStatus.AWAITING_OUTCOME,
+                token,
+                disposition="unknown",
+            )
             return "unknown"
         self.breaker.success()
         await self.fault(STEP_PLACED)
@@ -131,7 +138,11 @@ class Dialer:
             return "dialed"
         if result.reason in C.RETRYABLE_REJECTIONS:
             await self.attempts.cas_state(
-                attempt.attempt_id, expected=C.AttemptState.RESERVED, new=C.AttemptState.FAILED, reason=result.reason
+                attempt.attempt_id,
+                expected=C.AttemptState.RESERVED,
+                new=C.AttemptState.FAILED,
+                reason=result.reason,
+                disposition="failed_trunk",
             )
             await park_for_retry(
                 self.recipients,
@@ -145,7 +156,13 @@ class Dialer:
             )
             return "rejected"
         await self._finish(
-            attempt, recipient, C.AttemptState.FAILED, C.RecipientStatus.FAILED, token, reason=result.reason
+            attempt,
+            recipient,
+            C.AttemptState.FAILED,
+            C.RecipientStatus.FAILED,
+            token,
+            reason=result.reason,
+            disposition="rejected",
         )
         return "rejected"
 
