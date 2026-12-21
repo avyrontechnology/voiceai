@@ -173,6 +173,34 @@ make sec
 console-core: `poetry run pytest`; talko: `venv/bin/python -m pytest`; obotaai-ui:
 `npm run lint && npx tsc --noEmit && npm test`. Plus the end-to-end revoke-latency test above.
 
+## Plan A/B findings (2026-12-21, live inventory)
+
+**Inventory.** console-core: 3 keys (one each for Console Default, Furious Bear, TEST), none with expiry.
+Talko `partner_api_keys` (Atlas): **0 keys**, so there is nothing to migrate from Talko. Engine: 6+ `sk_live_`
+keys (e.g. `talko-relay`, used by Talko as `VOICEAI_API_KEY`), stored with a different hash, so they must be
+rotated, not imported (plan C).
+
+**Talko does not enforce scopes for API keys today.** `TalkoPermissionDependency` returns early for any
+API-key caller ("Bypassing user-permission check"), so every key can call every route. Centralizing scopes
+therefore requires Talko to start enforcing them.
+
+**Scope catalog (decision A1).** Scopes are console-core permission slugs, the same strings Talko derives per
+route: `talko:<route_name>` (from `TalkoServiceName.APP_NAME + ":" + route_name`), `obotaai:*` catalog slugs, and
+the engine's literal bridge scopes (`platform:read`, `calls:write`, ...). Wildcards: `*` and `<service>:*`.
+console-core already validates requested scopes against this catalog on key creation.
+
+**Enforcement policy (decision A2).** Keys that name their products (`audiences`) are scope-enforced and fail
+closed (no scopes = no access). Legacy keys (no audiences) keep today's behavior until rotated, so nothing
+in use changes on deploy. Enforcement is built in Talko (`key_scope_allows`); the engine already enforces
+scopes through `Principal.effective_scopes()`.
+
+**Who may create keys (decision A3).** Unchanged: console-core permissions `console:create_api_key`,
+`console:list_api_keys`, `console:revoke_api_key`. Maximum expiry policy is still to be decided by the owner.
+
+**Plan B status.** Talko's own `tkp_live_` issuance has no keys to migrate; its create/revoke endpoints become
+redundant once partners get `ck_` keys from console-core and should be deprecated in the next step (410 with a
+pointer), not before the console-core UI can create keys.
+
 ## Decisions (owner, 2026-12-21)
 
 1. Talko asks console-core each time (no cache today; add a hash-keyed short-TTL cache only if latency demands it). Talko independence from console-core is **not**
