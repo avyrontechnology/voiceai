@@ -3,7 +3,7 @@
 No deferred annotations: dependency_injector's @inject needs live annotation objects.
 """
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
@@ -15,7 +15,7 @@ from voiceai.common.responses import error_response, success_response
 from voiceai.core.container import VoiceAIContainer
 from voiceai.modules.auth import SESSION_COOKIE, AuthService, Principal, ensure_permitted, request_principal
 from voiceai.modules.campaigns import constants as C
-from voiceai.modules.campaigns.schemas import CampaignCreate, DncBody
+from voiceai.modules.campaigns.schemas import CampaignCreate, DncBody, LeadListImport
 from voiceai.modules.campaigns.service import CampaignsService
 
 __all__ = ["router"]
@@ -24,6 +24,7 @@ router = APIRouter(tags=[C.CAMPAIGNS_TAG])
 
 ServiceDep = Annotated[CampaignsService, Depends(Provide[VoiceAIContainer.campaigns_service])]
 AuthServiceDep = Annotated[AuthService, Depends(Provide[VoiceAIContainer.auth_service])]
+LeadListsDep = Annotated[Any, Depends(Provide[VoiceAIContainer.lead_lists_service])]
 
 
 async def _require_scope(request: Request, auth: AuthService, scope: str) -> Principal:
@@ -155,6 +156,26 @@ async def complete_upload(
     p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
     try:
         return success_response((await service.complete_upload(campaign_id, upload_id, p.tenant_id)).model_dump())
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.post(C.IMPORT_LEAD_LISTS_PATH)
+@inject
+async def import_lead_lists(
+    campaign_id: str,
+    body: LeadListImport,
+    request: Request,
+    auth: AuthServiceDep,
+    service: ServiceDep,
+    lead_lists: LeadListsDep,
+) -> JSONResponse:
+    """Copy the caller's saved lead lists into a campaign's recipients (`platform:write`, spec 0091)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        await service.get(campaign_id, p.tenant_id)  # 404 / flag gate before any lead is read
+        entries = await lead_lists.materialize_entries(body.lead_list_ids)
+        return success_response((await service.import_leads(campaign_id, entries, body, p.tenant_id)).model_dump())
     except AppError as exc:
         return error_response(exc)
 

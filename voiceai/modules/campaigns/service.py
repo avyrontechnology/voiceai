@@ -8,7 +8,7 @@ from typing import Any
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
-from voiceai.modules.campaigns.core.ingest import normalize_phone, parse_chunk
+from voiceai.modules.campaigns.core.ingest import bad_compliance_value, normalize_phone, parse_chunk
 from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor, classify, outcome_detail, verify_signature
 from voiceai.modules.campaigns.core.report import build_report
 from voiceai.modules.campaigns.core.scheduler import estimate_eta
@@ -24,7 +24,14 @@ from voiceai.modules.campaigns.helpers import wire_attempt, wire_campaign, wire_
 from voiceai.modules.campaigns.models import Campaign
 from voiceai.modules.campaigns.ports import Clock, IdGenerator, PartnerResolver, UploadSession
 from voiceai.modules.campaigns.repository import CampaignsRepository
-from voiceai.modules.campaigns.schemas import CampaignCreate, ChunkResult, UploadComplete, UploadView
+from voiceai.modules.campaigns.schemas import (
+    CampaignCreate,
+    ChunkResult,
+    LeadListImport,
+    LeadListImportResult,
+    UploadComplete,
+    UploadView,
+)
 from voiceai.modules.campaigns.static_methods import action_target, split_complete_utf8, tenant_allowed
 from voiceai.modules.campaigns.utils import new_campaign, new_recipient
 
@@ -166,6 +173,42 @@ class CampaignsService:
                 s.accepted, total = s.accepted + 1, total + 1
             else:
                 s.duplicates += 1
+
+    async def import_leads(
+        self, campaign_id: str, entries: list[dict[str, Any]], body: LeadListImport, tenant_id: str
+    ) -> LeadListImportResult:
+        """Copy saved leads into the campaign with the same per-row rules as a CSV upload (spec 0091).
+
+        `entries` are the lead_lists module's dial entries (`to_number` + `variables`); the caller already
+        scoped them to the request tenant. Compliance columns inside a lead's variables win over the request pair.
+        """
+        campaign = await self._own(campaign_id, tenant_id)
+        out = LeadListImportResult(accepted=0, duplicates=0, invalid=0, errors=[])
+        total = sum((await self._repo.recipients.count_by_status(campaign.campaign_id)).values())
+        for row_number, entry in enumerate(entries, start=1):
+            variables = {str(k): "" if v is None else str(v) for k, v in dict(entry.get("variables") or {}).items()}
+            meta = {k: variables.pop(k).strip() for k in C.COMPLIANCE_COLUMNS if variables.get(k, "").strip()}
+            for key in C.COMPLIANCE_COLUMNS:
+                variables.pop(key, None)
+            if body.consent_source is not None and body.consent_at is not None:
+                meta.setdefault("consent_source", body.consent_source)
+                meta.setdefault("consent_at", body.consent_at.isoformat())
+            phone = normalize_phone(str(entry.get("to_number") or ""))
+            problem = "invalid phone" if phone is None else bad_compliance_value(meta)
+            if phone is None or problem is not None:
+                out.invalid += 1
+                if len(out.errors) < C.MAX_ERROR_ROWS:
+                    out.errors.append((row_number, problem or "invalid phone"))
+                continue
+            if total >= C.MAX_RECIPIENTS_PER_CAMPAIGN:
+                raise CampaignInvalidError("Campaign recipient limit reached")
+            if await self._repo.recipients.add(
+                new_recipient(campaign, phone, variables, self._ids, meta), self._clock.now()
+            ):
+                out.accepted, total = out.accepted + 1, total + 1
+            else:
+                out.duplicates += 1
+        return out
 
     async def list_recipients(
         self, campaign_id: str, tenant_id: str, status: str | None, after: str | None, limit: int

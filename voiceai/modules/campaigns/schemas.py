@@ -112,6 +112,31 @@ class UploadComplete(ChunkResult):
     errors: list[tuple[int, str]] = Field(default_factory=list)
 
 
+class LeadListImport(BaseModel):
+    """Which saved lead lists to copy into a campaign, with an optional explicit consent attestation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lead_list_ids: list[str] = Field(min_length=1, max_length=C.MAX_IMPORT_LISTS)
+    consent_source: str | None = Field(default=None, min_length=1, max_length=128)
+    consent_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _consent_is_a_pair(self) -> "LeadListImport":
+        if (self.consent_source is None) != (self.consent_at is None):
+            raise ValueError("consent_source and consent_at must be given together")
+        return self
+
+
+class LeadListImportResult(BaseModel):
+    """Counts and the capped list of bad leads."""
+
+    accepted: int
+    duplicates: int
+    invalid: int
+    errors: list[tuple[int, str]] = Field(default_factory=list)
+
+
 class DncBody(BaseModel):
     """A batch of phone numbers (any common format; normalized to E.164)."""
 

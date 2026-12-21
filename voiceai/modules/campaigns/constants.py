@@ -77,6 +77,7 @@ CAMPAIGN_ITEM_PATH = "/campaigns/{campaign_id}"
 RECIPIENTS_PATH = "/campaigns/{campaign_id}/recipients"
 UPLOADS_PATH = "/campaigns/{campaign_id}/recipients/uploads"
 UPLOAD_ITEM_PATH = "/campaigns/{campaign_id}/recipients/uploads/{upload_id}"
+IMPORT_LEAD_LISTS_PATH = "/campaigns/{campaign_id}/recipients/lead-lists"
 UPLOAD_COMPLETE_PATH = "/campaigns/{campaign_id}/recipients/uploads/{upload_id}/complete"
 ACTION_PATH = "/campaigns/{campaign_id}/{action}"
 SCOPE_PLATFORM_READ = "platform:read"
@@ -132,6 +133,8 @@ SKIP_UNSUPPORTED_COUNTRY = "unsupported_country"
 SKIP_NO_WINDOW = "no_calling_window"
 DNC_PATH = "/campaigns/dnc"
 MAX_DNC_BATCH = 1000
+#: Most lead lists one import may name.
+MAX_IMPORT_LISTS = 20
 COMPLIANCE_COLUMNS = ("timezone", "consent_source", "consent_at")
 HHMM_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"
 SKIP_NO_TENANT = "no_tenant"
