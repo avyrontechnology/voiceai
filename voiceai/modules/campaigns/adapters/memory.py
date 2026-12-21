@@ -71,6 +71,14 @@ class MemoryCampaignStore:
         """List for tenant."""
         return [c.model_copy(deep=True) for c in self.rows.values() if c.tenant_id == tenant_id]
 
+    async def set_archived(self, campaign_id: str, allowed: frozenset[str], archived: bool) -> bool:
+        """Flip the flag while the status is allowed and the flag differs."""
+        row = self.rows.get(campaign_id)
+        if row is None or row.status.value not in allowed or row.archived == archived:
+            return False
+        row.archived, row.version = archived, row.version + 1
+        return True
+
     async def soft_delete(self, campaign_id: str, allowed: frozenset[str]) -> bool:
         """Drop the campaign row (recipients and attempts stay) while its status is allowed."""
         row = self.rows.get(campaign_id)

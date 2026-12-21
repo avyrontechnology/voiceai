@@ -71,6 +71,7 @@ class CampaignView(BaseModel):
     window_start: str | None
     window_end: str | None
     created_at: datetime
+    archived: bool = False
     counts: dict[str, int] = Field(default_factory=dict)
     eta: dict[str, float] | None = None
 

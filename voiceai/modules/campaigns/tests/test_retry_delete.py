@@ -80,3 +80,25 @@ async def test_read_only_roles_cannot_retry_or_delete() -> None:
     c, fake = _client(role="viewer")
     assert (await c.delete(f"{P}/x")).status_code in (401, 403, 404)
     assert (await c.post(f"{P}/x/retry-failed")).status_code in (401, 403, 404)
+
+
+async def test_archive_and_restore_flip_only_the_flag() -> None:
+    c, fake = _client()
+    cid = await make(c)
+    await _seed(fake.service, cid)
+    arch = (await c.post(f"{P}/{cid}/archive")).json()["data"]
+    assert arch["archived"] is True and arch["status"] == "completed" and arch["counts"]["failed"] == 1
+    assert (await c.post(f"{P}/{cid}/archive")).status_code == 200, "repeat is idempotent"
+    listed = {x["campaign_id"]: x for x in (await c.get(P)).json()["data"]}
+    assert listed[cid]["archived"] is True
+    assert (await c.post(f"{P}/{cid}/unarchive")).json()["data"]["archived"] is False
+    events = [e for e in fake.service._repo.campaigns.events if e[0] == cid]
+    assert [e[3] for e in events if e[3] in ("archived", "restored")] == ["archived", "restored"]
+
+
+async def test_live_campaign_cannot_be_archived_and_foreign_id_is_404() -> None:
+    c, fake = _client()
+    cid = await make(c)
+    await fake.service._repo.campaigns.cas_status(cid, CS.DRAFT, CS.RUNNING)
+    assert (await c.post(f"{P}/{cid}/archive")).status_code == 409
+    assert (await c.post(f"{P}/nope/archive")).status_code == 404
