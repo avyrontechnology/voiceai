@@ -335,6 +335,11 @@ async def fetch_partner_dids(
     if items is None:
         raise PlaceCallError("Invalid Talko partner key.")
 
+    if not partner_id_hint and talko_api_key.startswith("ck_live_"):
+        # A console-issued key already says which partner it belongs to; without this the
+        # partner-scoped AI-agent number lookup below is skipped and AI-agent numbers never show.
+        partner_id_hint = await _console_key_partner(talko_api_key)
+
     ai_items: list[dict] = []
     # AI-agent pool fallback: needs explicit partner_id (RPC is partner-scoped,
     # no key check). Skip silently when unknown — the normal pool result
@@ -400,3 +405,14 @@ async def record_placed_execution(
             variables=dict(placed.variables or {}),
         )
     )
+
+
+async def _console_key_partner(key: str) -> str | None:
+    """The console partner a central key belongs to, or None (never raises: it only enriches the lookup)."""
+    try:
+        from voiceai.modules.auth.adapters.console_grpc import get_api_key_service_client
+
+        details = await get_api_key_service_client().validate_api_key(key)
+    except Exception:
+        return None
+    return (details or {}).get("partner_id") or None

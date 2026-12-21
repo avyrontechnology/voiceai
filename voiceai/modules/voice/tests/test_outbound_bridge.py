@@ -147,6 +147,46 @@ async def test_fetch_partner_dids_ai_agent_fallback_with_hint(monkeypatch) -> No
     assert "list_ai_agent_dids" in calls
 
 
+async def test_fetch_partner_dids_console_key_finds_ai_agent_numbers_without_a_hint(monkeypatch) -> None:
+    """A ck_live_ key names its partner, so AI-agent numbers show without typing a partner id."""
+    import voiceai.modules.voice.adapters.outbound as outbound_mod
+
+    asked: list[str] = []
+
+    class _FakeTelephonyClient:
+        async def list_dids(self, *, talko_api_key: str, limit: int) -> list[dict]:
+            return []  # Talko's normal pool is empty for this partner
+
+        async def list_ai_agent_dids(self, partner_id: str) -> list[dict]:
+            asked.append(partner_id)
+            return [{"did_number": "917948568679", "status": "Mapped", "partner_id": partner_id}]
+
+    async def _partner(key: str) -> str:
+        return "30d66f1f-0f13-44e2-aa3d-31f4541e6d43"
+
+    _patch_telephony_client(monkeypatch, _FakeTelephonyClient())
+    monkeypatch.setattr(outbound_mod, "_console_key_partner", _partner)
+    preview = await bridge.fetch_partner_dids(talko_api_key="ck_live_abc", talko_api_base_url="https://talko.test/v1/")
+    assert preview["dids"] == ["917948568679"]
+    assert asked == ["30d66f1f-0f13-44e2-aa3d-31f4541e6d43"]
+
+
+async def test_fetch_partner_dids_legacy_key_does_not_call_console(monkeypatch) -> None:
+    import voiceai.modules.voice.adapters.outbound as outbound_mod
+
+    async def _boom(key: str) -> str:
+        raise AssertionError("console must not be asked for a tkp_ key")
+
+    class _FakeTelephonyClient:
+        async def list_dids(self, *, talko_api_key: str, limit: int) -> list[dict]:
+            return [{"did_number": "917965263087", "status": "Mapped", "partner_id": "7"}]
+
+    _patch_telephony_client(monkeypatch, _FakeTelephonyClient())
+    monkeypatch.setattr(outbound_mod, "_console_key_partner", _boom)
+    preview = await bridge.fetch_partner_dids(talko_api_key="tkp_live_x", talko_api_base_url="https://talko.test/v1/")
+    assert preview["dids"] == ["917965263087"]
+
+
 async def test_fetch_partner_dids_bad_key_is_client_error(monkeypatch) -> None:
     """An invalid partner key (server UNAUTHENTICATED, client returns None) becomes a client-safe error."""
     from voiceai.modules.voice.errors import PlaceCallError
