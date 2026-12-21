@@ -19,6 +19,8 @@ logger = get_logger(__name__)
 
 OBOTAAI_AUDIENCE = "obotaai"
 TALKO_AUDIENCE = "talko"
+#: The catalog's everything scope: the engine treats "*" as owner-level, Talko treats it as every route.
+FULL_ACCESS_SCOPE = "*"
 #: Talko link keys: the engine only dials and lists DIDs, but the scope is the whole Talko surface
 #: the partner already trusts the engine with; narrowed per-route scopes are a later tightening.
 TALKO_LINK_SCOPES = ["talko:*"]

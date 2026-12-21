@@ -203,6 +203,8 @@ async def test_keys_are_created_listed_and_revoked_centrally_never_locally(ctx):
     central = MagicMock()
     central.enabled.return_value = True
     central.OBOTAAI_AUDIENCE = "obotaai"
+    central.TALKO_AUDIENCE = "talko"
+    central.FULL_ACCESS_SCOPE = "*"
     central.issue_key = AsyncMock(
         return_value={"key_id": "ck1", "key": "ck_live_secret", "key_prefix": "ck_live_ab", "partner_id": "p"}
     )
@@ -213,6 +215,10 @@ async def test_keys_are_created_listed_and_revoked_centrally_never_locally(ctx):
         created = await ctx.client.post("/api/v1/api-keys", json={"name": "n", "scopes": ["batches:read"]})
         assert created.status_code == 201 and created.json()["key"] == "ck_live_secret"
         assert central.issue_key.call_args.kwargs["user_email"]
+        kw = central.issue_key.call_args.kwargs
+        assert kw["audiences"] == ["obotaai", "talko"]  # one key, both products
+        await ctx.client.post("/api/v1/api-keys", json={"name": "all", "scopes": []})
+        assert central.issue_key.call_args.kwargs["scopes"] == ["*"]  # empty = full access
         listed = await ctx.client.get("/api/v1/api-keys")
         assert [k["key_id"] for k in listed.json()["api_keys"]] == ["ck1"]
         assert (await ctx.client.delete("/api/v1/api-keys/ck1")).status_code == 200

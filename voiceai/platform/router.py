@@ -793,8 +793,9 @@ async def create_api_key(
                 user_email=principal.email,
                 user_id=principal.user_id,
                 name=payload.name,
-                scopes=list(payload.scopes),
-                audiences=[central_issuance.OBOTAAI_AUDIENCE],
+                # No scopes asked = full access, on both products (spec 0090).
+                scopes=list(payload.scopes) or [central_issuance.FULL_ACCESS_SCOPE],
+                audiences=[central_issuance.OBOTAAI_AUDIENCE, central_issuance.TALKO_AUDIENCE],
                 expires_in_days=payload.expires_in_days,
             )
         except Exception as exc:
