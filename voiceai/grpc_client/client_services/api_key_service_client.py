@@ -79,6 +79,39 @@ class ApiKeyServiceClient(TalkoGRPCClient):
         return bool(response.ok)
 
     @TalkoGRPCClient.call_with_retry
+    async def issue_service_key(
+        self,
+        *,
+        issuer_secret: str,
+        partner_id: str,
+        description: str,
+        scopes: list[str],
+        audiences: list[str],
+        expires_at_ms: int = 0,
+    ) -> dict:
+        """Ask console-core to mint a central key for ``partner_id``; the raw key is returned once."""
+        response = await self.stub.IssueServiceKey(
+            api_key_service_pb2.IssueServiceKeyRequest(
+                issuer_secret=issuer_secret,
+                partner_id=partner_id,
+                description=description,
+                scopes=scopes,
+                audiences=audiences,
+                expires_at=expires_at_ms,
+            )
+        )
+        return {"key_id": response.key_id, "key": response.key, "key_prefix": response.key_prefix}
+
+    @TalkoGRPCClient.call_with_retry
+    async def revoke_service_key(self, *, issuer_secret: str, partner_id: str, key_id: str) -> bool:
+        response = await self.stub.RevokeServiceKey(
+            api_key_service_pb2.RevokeServiceKeyRequest(
+                issuer_secret=issuer_secret, partner_id=partner_id, key_id=key_id
+            )
+        )
+        return bool(response.revoked)
+
+    @TalkoGRPCClient.call_with_retry
     async def get_api_by_partner_id(self, partner_id) -> dict | None:
         pid = console_id_str(partner_id)
         logger.info(f"Sending GetApiByPartnerId request partner_id={pid}")

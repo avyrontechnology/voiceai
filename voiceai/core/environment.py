@@ -120,6 +120,11 @@ class Environment(BaseModel):
     #: console-core's central key registry so one list shows every key. Best-effort and never
     #: blocks key creation/revocation. `CENTRAL_KEY_MIRROR` in the environment; default off.
     central_key_mirror: bool = False
+    #: spec 0090 phase C/D: when true, new OtobaAI API keys and one-click Talko link keys are issued by
+    #: console-core (hash-only `ck_live_`) instead of the engine's own store. `CENTRAL_KEY_ISSUANCE`; default off.
+    central_key_issuance: bool = False
+    #: Shared secret authorising IssueServiceKey/RevokeServiceKey at console-core (`SERVICE_KEY_ISSUER_SECRET`).
+    service_key_issuer_secret: str = ""
     #: Campaign worker (spec 0084): rows claimed per tick, idle poll interval, and dial provider.
     #: `fake` (default) or `talko` (real PlaceCall with external_ref); the worker refuses anything else.
     #: Comma-separated Talko webhook signing secrets accepted by `POST /campaigns/outcomes` (empty = reject all).

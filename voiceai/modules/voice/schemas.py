@@ -90,6 +90,11 @@ class VoiceContract:
 
         partners: list[VoiceContract.TalkoPartnerView] = Field(default_factory=list)
 
+    class LinkTalkoPartnerRequest(BaseModel):
+        """Body for the one-button link: the caller's own partner is implied by their session."""
+
+        display_name: str = ""
+
     class ConnectTalkoPartnerRequest(BaseModel):
         """Body for the one-click connect flow (spec 0009).
 

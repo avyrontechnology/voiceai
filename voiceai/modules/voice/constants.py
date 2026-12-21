@@ -176,6 +176,7 @@ AGENT_ID_KEY: Final[str] = "agent_id"
 PARTNERS_PREVIEW_PATH: Final[str] = "/talko/partners/preview"
 #: Connect route: preview + upsert in one step for the integrations UI.
 PARTNERS_CONNECT_PATH: Final[str] = "/talko/partners/connect"
+PARTNERS_LINK_PATH: Final[str] = "/talko/partners/link"
 #: Refresh route: re-fetch a stored partner's DIDs with its own key.
 PARTNER_REFRESH_PATH: Final[str] = "/talko/partners/{partner_id}/refresh"
 #: Talko-service DID listing, relative to the service base URL.

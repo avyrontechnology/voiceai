@@ -10,6 +10,7 @@ from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from voiceai.modules.auth import central_issuance
 from voiceai.modules.auth.key_mirror import mirror_key_created, mirror_key_revoked
 from voiceai.helpers.logger_config import configure_logger
 from voiceai.common.datetime_utils import utc_now as utcnow
@@ -785,6 +786,20 @@ async def create_api_key(
     unknown = [scope for scope in payload.scopes if scope not in ALL_SCOPES]
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unknown scopes: {', '.join(unknown)}")
+    partner_id = central_issuance.partner_uuid(principal.tenant_id)
+    if central_issuance.enabled() and partner_id:
+        # Central path: console-core mints and stores only the hash; nothing is kept here.
+        issued = await central_issuance.issue_key(
+            partner_id=partner_id,
+            name=payload.name,
+            scopes=list(payload.scopes),
+            audiences=[central_issuance.OBOTAAI_AUDIENCE],
+            expires_in_days=payload.expires_in_days,
+        )
+        await audit(store, "key_created", principal.user_id, principal.email, f"{payload.name} [central {issued['key_id']}]")
+        return CreateApiKeyResponse(
+            key_id=issued["key_id"], name=payload.name, prefix=issued["key_prefix"], key=issued["key"]
+        )
     key_id = new_id("key")
     prefix = f"sk_live_{secrets.token_hex(2)}"
     full_key = f"{prefix}{secrets.token_urlsafe(32)}"
@@ -818,7 +833,12 @@ async def delete_api_key(
     store: MemoryStore = Depends(get_store),
 ) -> DeletedResponse:
     if not await store.delete_api_key(key_id):
-        raise _not_found("API key", key_id)
+        partner_id = central_issuance.partner_uuid(principal.tenant_id)
+        # Not a local key: it may be a centrally issued one owned by this tenant's partner.
+        if not (partner_id and await central_issuance.revoke_key(partner_id=partner_id, key_id=key_id)):
+            raise _not_found("API key", key_id)
+        await audit(store, "key_deleted", principal.user_id, principal.email, f"central {key_id}")
+        return DeletedResponse()
     await audit(store, "key_deleted", principal.user_id, principal.email, key_id)
     await mirror_key_revoked(key_id)
     return DeletedResponse()

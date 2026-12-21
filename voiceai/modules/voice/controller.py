@@ -30,6 +30,7 @@ from voiceai.common.responses import error_response, success_response
 from voiceai.common.tenancy import TenantContext, bind_tenant
 from voiceai.core.container import VoiceAIContainer
 from voiceai.core.environment import Environment
+from voiceai.modules.auth import central_issuance
 from voiceai.modules.auth import SESSION_COOKIE, AuthService, Principal, ensure_permitted, request_principal
 from voiceai.modules.voice.constants import (
     CHAT_WS_PATH,
@@ -38,6 +39,7 @@ from voiceai.modules.voice.constants import (
     PARTNER_ITEM_PATH,
     PARTNER_REFRESH_PATH,
     PARTNERS_CONNECT_PATH,
+    PARTNERS_LINK_PATH,
     PARTNERS_PATH,
     PARTNERS_PREVIEW_PATH,
     PLACE_CALL_PATH,
@@ -61,6 +63,7 @@ from voiceai.modules.voice.service import VoiceCallService
 
 PlaceCallRequest = VoiceContract.PlaceCallRequest
 ConnectTalkoPartnerRequest = VoiceContract.ConnectTalkoPartnerRequest
+LinkTalkoPartnerRequest = VoiceContract.LinkTalkoPartnerRequest
 CreateTalkoPartnerRequest = VoiceContract.CreateTalkoPartnerRequest
 UpdateTalkoPartnerRequest = VoiceContract.UpdateTalkoPartnerRequest
 TalkoPartnerListResponse = VoiceContract.TalkoPartnerListResponse
@@ -337,6 +340,42 @@ async def connect_talko_partner(
         view = await service.connect_partner(payload=payload)
     except AppError as exc:
         return error_response(exc)
+    return success_response(view.model_dump(mode="json"), status_code=201)
+
+
+@router.post(PARTNERS_LINK_PATH, status_code=201, response_model=TalkoPartnerView)
+@inject
+async def link_talko_partner(
+    payload: LinkTalkoPartnerRequest,
+    request: Request,
+    auth: AuthServiceDep,
+    service: ServiceDep,
+) -> JSONResponse:
+    """One-button Talko link: console-core issues a short-lived key for the caller's own partner,
+    the engine connects with it and never shows it. Needs central issuance (spec 0090)."""
+    principal = await _require_scope(request, auth, "platform:write")
+    partner_id = central_issuance.partner_uuid(principal.tenant_id)
+    if not (central_issuance.enabled() and partner_id):
+        return error_response(
+            ConfigurationError("One-button link needs a console partner account and central key issuance.")
+        )
+    issued = await central_issuance.issue_key(
+        partner_id=partner_id,
+        name="OtobaAI engine link",
+        scopes=central_issuance.TALKO_LINK_SCOPES,
+        audiences=[central_issuance.TALKO_AUDIENCE],
+        expires_in_days=central_issuance.TALKO_LINK_TTL_DAYS,
+    )
+    try:
+        view = await service.connect_partner(
+            payload=ConnectTalkoPartnerRequest(
+                talko_api_key=issued["key"], display_name=payload.display_name, partner_id=partner_id
+            )
+        )
+    except Exception:
+        # Never leave a live key behind that nothing stored.
+        await central_issuance.revoke_key(partner_id=partner_id, key_id=issued["key_id"])
+        raise
     return success_response(view.model_dump(mode="json"), status_code=201)
 
 

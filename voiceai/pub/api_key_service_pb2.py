@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15\x61pi_key_service.proto\x12\x06\x61pikey\"$\n\x15ValidateApiKeyRequest\x12\x0b\n\x03key\x18\x01 \x01(\t\"/\n\x19GetApiKeyPartnerIdRequest\x12\x12\n\npartner_id\x18\x01 \x01(\t\"\xb9\x01\n\x16ValidateApiKeyResponse\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x12\n\npartner_id\x18\x03 \x01(\t\x12\x11\n\tis_active\x18\x04 \x01(\x08\x12\x0e\n\x06scopes\x18\x05 \x03(\t\x12\x14\n\x0cuser_context\x18\x06 \x01(\t\x12\x11\n\taudiences\x18\x07 \x03(\t\x12\x12\n\nexpires_at\x18\x08 \x01(\x03\x12\x12\n\nkey_prefix\x18\t \x01(\t\"l\n\x15PartnerApiKeyResponse\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x03 \x01(\t\x12\x11\n\tis_active\x18\x04 \x01(\x08\x12\x12\n\npartner_id\x18\x05 \x01(\t\"\x90\x01\n\x13MirrorApiKeyRequest\x12\x0e\n\x06\x61\x63tion\x18\x01 \x01(\t\x12\x13\n\x0b\x65xternal_id\x18\x02 \x01(\t\x12\x12\n\npartner_id\x18\x03 \x01(\t\x12\x0c\n\x04name\x18\x04 \x01(\t\x12\x0e\n\x06prefix\x18\x05 \x01(\t\x12\x0e\n\x06scopes\x18\x06 \x03(\t\x12\x12\n\nexpires_at\x18\x07 \x01(\x03\"1\n\x14MirrorApiKeyResponse\x12\n\n\x02ok\x18\x01 \x01(\x08\x12\r\n\x05\x66ound\x18\x02 \x01(\x08\x32\x82\x02\n\rApiKeyService\x12O\n\x0eValidateApiKey\x12\x1d.apikey.ValidateApiKeyRequest\x1a\x1e.apikey.ValidateApiKeyResponse\x12U\n\x11GetApiByPartnerId\x12!.apikey.GetApiKeyPartnerIdRequest\x1a\x1d.apikey.PartnerApiKeyResponse\x12I\n\x0cMirrorApiKey\x12\x1b.apikey.MirrorApiKeyRequest\x1a\x1c.apikey.MirrorApiKeyResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15\x61pi_key_service.proto\x12\x06\x61pikey\"$\n\x15ValidateApiKeyRequest\x12\x0b\n\x03key\x18\x01 \x01(\t\"/\n\x19GetApiKeyPartnerIdRequest\x12\x12\n\npartner_id\x18\x01 \x01(\t\"\xb9\x01\n\x16ValidateApiKeyResponse\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x12\n\npartner_id\x18\x03 \x01(\t\x12\x11\n\tis_active\x18\x04 \x01(\x08\x12\x0e\n\x06scopes\x18\x05 \x03(\t\x12\x14\n\x0cuser_context\x18\x06 \x01(\t\x12\x11\n\taudiences\x18\x07 \x03(\t\x12\x12\n\nexpires_at\x18\x08 \x01(\x03\x12\x12\n\nkey_prefix\x18\t \x01(\t\"l\n\x15PartnerApiKeyResponse\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x03 \x01(\t\x12\x11\n\tis_active\x18\x04 \x01(\x08\x12\x12\n\npartner_id\x18\x05 \x01(\t\"\x90\x01\n\x13MirrorApiKeyRequest\x12\x0e\n\x06\x61\x63tion\x18\x01 \x01(\t\x12\x13\n\x0b\x65xternal_id\x18\x02 \x01(\t\x12\x12\n\npartner_id\x18\x03 \x01(\t\x12\x0c\n\x04name\x18\x04 \x01(\t\x12\x0e\n\x06prefix\x18\x05 \x01(\t\x12\x0e\n\x06scopes\x18\x06 \x03(\t\x12\x12\n\nexpires_at\x18\x07 \x01(\x03\"1\n\x14MirrorApiKeyResponse\x12\n\n\x02ok\x18\x01 \x01(\x08\x12\r\n\x05\x66ound\x18\x02 \x01(\x08\"\x8f\x01\n\x16IssueServiceKeyRequest\x12\x15\n\rissuer_secret\x18\x01 \x01(\t\x12\x12\n\npartner_id\x18\x02 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x03 \x01(\t\x12\x0e\n\x06scopes\x18\x04 \x03(\t\x12\x11\n\taudiences\x18\x05 \x03(\t\x12\x12\n\nexpires_at\x18\x06 \x01(\x03\"J\n\x17IssueServiceKeyResponse\x12\x0e\n\x06key_id\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x12\n\nkey_prefix\x18\x03 \x01(\t\"T\n\x17RevokeServiceKeyRequest\x12\x15\n\rissuer_secret\x18\x01 \x01(\t\x12\x12\n\npartner_id\x18\x02 \x01(\t\x12\x0e\n\x06key_id\x18\x03 \x01(\t\"+\n\x18RevokeServiceKeyResponse\x12\x0f\n\x07revoked\x18\x01 \x01(\x08\x32\xad\x03\n\rApiKeyService\x12O\n\x0eValidateApiKey\x12\x1d.apikey.ValidateApiKeyRequest\x1a\x1e.apikey.ValidateApiKeyResponse\x12U\n\x11GetApiByPartnerId\x12!.apikey.GetApiKeyPartnerIdRequest\x1a\x1d.apikey.PartnerApiKeyResponse\x12I\n\x0cMirrorApiKey\x12\x1b.apikey.MirrorApiKeyRequest\x1a\x1c.apikey.MirrorApiKeyResponse\x12R\n\x0fIssueServiceKey\x12\x1e.apikey.IssueServiceKeyRequest\x1a\x1f.apikey.IssueServiceKeyResponse\x12U\n\x10RevokeServiceKey\x12\x1f.apikey.RevokeServiceKeyRequest\x1a .apikey.RevokeServiceKeyResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -43,6 +43,14 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_MIRRORAPIKEYREQUEST']._serialized_end=563
   _globals['_MIRRORAPIKEYRESPONSE']._serialized_start=565
   _globals['_MIRRORAPIKEYRESPONSE']._serialized_end=614
-  _globals['_APIKEYSERVICE']._serialized_start=617
-  _globals['_APIKEYSERVICE']._serialized_end=875
+  _globals['_ISSUESERVICEKEYREQUEST']._serialized_start=617
+  _globals['_ISSUESERVICEKEYREQUEST']._serialized_end=760
+  _globals['_ISSUESERVICEKEYRESPONSE']._serialized_start=762
+  _globals['_ISSUESERVICEKEYRESPONSE']._serialized_end=836
+  _globals['_REVOKESERVICEKEYREQUEST']._serialized_start=838
+  _globals['_REVOKESERVICEKEYREQUEST']._serialized_end=922
+  _globals['_REVOKESERVICEKEYRESPONSE']._serialized_start=924
+  _globals['_REVOKESERVICEKEYRESPONSE']._serialized_end=967
+  _globals['_APIKEYSERVICE']._serialized_start=970
+  _globals['_APIKEYSERVICE']._serialized_end=1399
 # @@protoc_insertion_point(module_scope)

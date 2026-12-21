@@ -9,6 +9,9 @@ service ApiKeyService {
     rpc GetApiByPartnerId(GetApiKeyPartnerIdRequest) returns (PartnerApiKeyResponse);
     // View-only registry of OtobaAI engine keys (spec-0090). Never creates a credential.
     rpc MirrorApiKey(MirrorApiKeyRequest) returns (MirrorApiKeyResponse);
+    // Trusted-service issuance of a central key for a partner (spec-0090 phase C/D). Needs the issuer secret.
+    rpc IssueServiceKey(IssueServiceKeyRequest) returns (IssueServiceKeyResponse);
+    rpc RevokeServiceKey(RevokeServiceKeyRequest) returns (RevokeServiceKeyResponse);
 }
 
 // Request message for validating an API key
@@ -56,4 +59,26 @@ message MirrorApiKeyRequest {
 message MirrorApiKeyResponse {
     bool ok = 1;
     bool found = 2;           // revoke only: false if there was no such mirror
+}
+
+message IssueServiceKeyRequest {
+    string issuer_secret = 1;
+    string partner_id = 2;
+    string description = 3;
+    repeated string scopes = 4;
+    repeated string audiences = 5;
+    int64 expires_at = 6;  // epoch ms; 0 = never
+}
+message IssueServiceKeyResponse {
+    string key_id = 1;
+    string key = 2;  // raw secret, returned once
+    string key_prefix = 3;
+}
+message RevokeServiceKeyRequest {
+    string issuer_secret = 1;
+    string partner_id = 2;
+    string key_id = 3;
+}
+message RevokeServiceKeyResponse {
+    bool revoked = 1;
 }
