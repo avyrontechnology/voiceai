@@ -17,6 +17,8 @@ REFRESH_COOKIE: Final[str] = "otoba_refresh"
 #: Session-record kinds on the shared session ledger.
 SESSION_KIND: Final[Literal["session"]] = "session"
 WS_TICKET_KIND: Final[Literal["ws-ticket"]] = "ws-ticket"
+#: The user id stamped on tickets minted for the Talko service (spec 0092); not a real user.
+SERVICE_TICKET_USER: Final[str] = "talko-service"
 
 #: Default session lifetime (7 days, seconds).
 SESSION_TTL_S: Final[int] = 7 * 24 * 3600

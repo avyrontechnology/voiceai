@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "voiceai-api",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "source .venv/bin/activate && ORCHESTRATION_ENABLED=true TOOLS_EXECUTE_ENABLED=true uvicorn voiceai.app:app --port 5001"
+      ],
+      "port": 5001
+    }
+  ]
+}

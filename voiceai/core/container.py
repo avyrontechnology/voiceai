@@ -408,6 +408,23 @@ def _build_numbers_repository(db_client: Any) -> Any:
     return PhoneNumberRepository(_scoped_collection(db_client, Collections.PLATFORM_NUMBERS, PhoneNumber))
 
 
+def _build_numbers_directory(db_client: Any) -> Any:
+    """Build the cross-tenant DID directory for the Talko service routes (spec 0092).
+
+    Deliberately NOT tenant-scoped: the Talko service asks about a number without a tenant. It is only
+    reachable behind `TALKO_SERVICE_SECRET` and returns only the routing target.
+    """
+    from voiceai.core.db import InMemoryDatabase
+    from voiceai.database.constants import Collections
+    from voiceai.database.repository import InMemoryRepository, MotorRepository
+    from voiceai.modules.numbers.directory import TalkoNumberDirectory
+    from voiceai.modules.numbers.models import PhoneNumber
+    from voiceai.modules.numbers.repository import PhoneNumberRepository
+
+    factory = InMemoryRepository if isinstance(db_client, InMemoryDatabase) else MotorRepository
+    return TalkoNumberDirectory(PhoneNumberRepository(factory(db_client, Collections.PLATFORM_NUMBERS, PhoneNumber)))
+
+
 def _build_numbers_service(db_client: Any) -> Any:
     """Build the phone numbers service over the tenant's scoped view (spec 0074).
 
@@ -1415,6 +1432,7 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     # service — Factory, never Singleton (a singleton would pin the first
     # request's tenant).
     numbers_service = providers.Factory(_build_numbers_service, db_client=db_client)
+    numbers_directory = providers.Factory(_build_numbers_directory, db_client=db_client)
 
     # Knowledge module (spec 0075): per-request tenant view, like every scoped service.
     knowledge_service = providers.Factory(_build_knowledge_service, db_client=db_client)

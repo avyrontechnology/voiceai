@@ -18,7 +18,7 @@ import logging
 from datetime import timedelta, timezone
 
 from voiceai.common.datetime_utils import utc_now
-from voiceai.common.errors import ConflictError, DependencyUnavailableError, InvalidRequestError
+from voiceai.common.errors import ConflictError, DependencyUnavailableError, InvalidRequestError, NotFoundError
 from voiceai.common.ids import new_id
 from voiceai.common.logger import get_logger
 from voiceai.common.tenancy import TenantContext
@@ -640,6 +640,32 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
             scopes=session.scopes,
             key_id=session.key_id,
         )
+
+    async def mint_partner_ticket(self, partner_id: str) -> tuple[str, int]:
+        """Mint a ws ticket acting as `partner_id`'s tenant, for the Talko service (spec 0092).
+
+        Returns `(ticket, expires_in_seconds)`. The caller is already authenticated by the shared service
+        secret; the ticket carries `calls:write` only, so it can open a call socket and nothing else. A
+        partner with no tenant is a 404 and is never created here (that only happens on a real login).
+
+        Raises:
+            NotFoundError: No tenant has this partner id as its slug.
+        """
+        slug = partner_id.strip().lower()
+        tenant = await self._store.get_tenant_by_slug(slug) if slug else None
+        if tenant is None:
+            raise NotFoundError("Unknown partner")
+        token = await self._new_session(
+            C.SERVICE_TICKET_USER,
+            tenant.tenant_id,
+            ttl_s=C.WS_TICKET_TTL_S,
+            kind=C.WS_TICKET_KIND,
+            tenant_id=tenant.tenant_id,
+            role="member",
+            auth_type="service",
+            scopes=["calls:write"],
+        )
+        return token, C.WS_TICKET_TTL_S
 
     async def mint_ticket(self, principal: Principal) -> str:
         """Mint a short-lived single-use ws ticket for a calls-scoped caller.

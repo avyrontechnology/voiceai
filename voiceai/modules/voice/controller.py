@@ -19,11 +19,11 @@ from typing import Annotated, Any
 from urllib.parse import parse_qsl
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, Request, WebSocket
+from fastapi import APIRouter, Depends, Query, Request, WebSocket
 from starlette.responses import JSONResponse, Response
 
 from voiceai.common.constants import CONTAINER_STATE_ATTR
-from voiceai.common.errors import AppError, ConfigurationError, UnauthorizedError
+from voiceai.common.errors import AppError, ConfigurationError, NotFoundError, UnauthorizedError
 from voiceai.common.ids import new_id
 from voiceai.common.logger import get_logger
 from voiceai.common.responses import error_response, success_response
@@ -44,6 +44,9 @@ from voiceai.modules.voice.constants import (
     PARTNERS_PREVIEW_PATH,
     PLACE_CALL_PATH,
     PSTN_CDR_PATH,
+    SERVICE_RESOLVE_PATH,
+    SERVICE_SECRET_HEADER,
+    SERVICE_TICKET_PATH,
     TWILIO_SIGNATURE_HEADER,
     TWIML_DEFAULT_GREETING,
     TWIML_MEDIA_TYPE,
@@ -64,6 +67,7 @@ from voiceai.modules.voice.service import VoiceCallService
 PlaceCallRequest = VoiceContract.PlaceCallRequest
 ConnectTalkoPartnerRequest = VoiceContract.ConnectTalkoPartnerRequest
 LinkTalkoPartnerRequest = VoiceContract.LinkTalkoPartnerRequest
+TalkoServiceTicketRequest = VoiceContract.TalkoServiceTicketRequest
 CreateTalkoPartnerRequest = VoiceContract.CreateTalkoPartnerRequest
 UpdateTalkoPartnerRequest = VoiceContract.UpdateTalkoPartnerRequest
 TalkoPartnerListResponse = VoiceContract.TalkoPartnerListResponse
@@ -341,6 +345,59 @@ async def connect_talko_partner(
     except AppError as exc:
         return error_response(exc)
     return success_response(view.model_dump(mode="json"), status_code=201)
+
+
+NumbersDirectoryDep = Annotated[Any, Depends(Provide[VoiceAIContainer.numbers_directory])]
+
+
+def _require_talko_service(request: Request, environment: Environment) -> None:
+    """Gate a Talko service route on the shared secret (spec 0092).
+
+    An unset secret makes the routes 404 as if they did not exist; a wrong or missing one is a 401. The
+    comparison is constant-time so the secret cannot be guessed byte by byte.
+    """
+    secret = environment.talko_service_secret
+    if not secret:
+        raise NotFoundError("Not found")
+    # A dedicated header, not `Authorization`: the identity middleware tries every Bearer token as a user
+    # key (and asks console-core), which a service secret must never trigger.
+    presented = request.headers.get(SERVICE_SECRET_HEADER, "")
+    if not hmac.compare_digest(presented.encode(), secret.encode()):
+        raise UnauthorizedError("Invalid service credential")
+
+
+@router.get(SERVICE_RESOLVE_PATH)
+@inject
+async def talko_service_resolve(
+    request: Request,
+    environment: EnvironmentDep,
+    directory: NumbersDirectoryDep,
+    number: str = Query(..., min_length=1),
+    partner_id: str | None = Query(default=None),
+) -> JSONResponse:
+    """Which agent owns this DID, across tenants (Talko service only, spec 0092)."""
+    try:
+        _require_talko_service(request, environment)
+        return success_response(await directory.resolve(number, partner_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.post(SERVICE_TICKET_PATH)
+@inject
+async def talko_service_ticket(
+    payload: TalkoServiceTicketRequest,
+    request: Request,
+    environment: EnvironmentDep,
+    auth: AuthServiceDep,
+) -> JSONResponse:
+    """A one-time call-socket ticket acting as the partner's tenant (Talko service only, spec 0092)."""
+    try:
+        _require_talko_service(request, environment)
+        ticket, expires_in = await auth.mint_partner_ticket(payload.partner_id)
+    except AppError as exc:
+        return error_response(exc)
+    return success_response({"ticket": ticket, "expires_in": expires_in})
 
 
 @router.post(PARTNERS_LINK_PATH, status_code=201, response_model=TalkoPartnerView)

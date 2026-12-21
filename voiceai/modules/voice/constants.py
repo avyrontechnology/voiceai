@@ -177,6 +177,11 @@ PARTNERS_PREVIEW_PATH: Final[str] = "/talko/partners/preview"
 #: Connect route: preview + upsert in one step for the integrations UI.
 PARTNERS_CONNECT_PATH: Final[str] = "/talko/partners/connect"
 PARTNERS_LINK_PATH: Final[str] = "/talko/partners/link"
+#: Talko service routes (spec 0092): authenticated by the shared service secret, not a user key.
+#: Header carrying the shared secret (never `Authorization`, which the identity middleware treats as a user key).
+SERVICE_SECRET_HEADER: Final[str] = "x-talko-service-secret"
+SERVICE_RESOLVE_PATH: Final[str] = "/talko/service/resolve"
+SERVICE_TICKET_PATH: Final[str] = "/talko/service/ws-ticket"
 #: Refresh route: re-fetch a stored partner's DIDs with its own key.
 PARTNER_REFRESH_PATH: Final[str] = "/talko/partners/{partner_id}/refresh"
 #: Talko-service DID listing, relative to the service base URL.
