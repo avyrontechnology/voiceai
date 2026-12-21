@@ -786,16 +786,22 @@ async def create_api_key(
     unknown = [scope for scope in payload.scopes if scope not in ALL_SCOPES]
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unknown scopes: {', '.join(unknown)}")
-    partner_id = central_issuance.partner_uuid(principal.tenant_id)
-    if central_issuance.enabled() and partner_id:
-        # Central path: console-core mints and stores only the hash; nothing is kept here.
-        issued = await central_issuance.issue_key(
-            partner_id=partner_id,
-            name=payload.name,
-            scopes=list(payload.scopes),
-            audiences=[central_issuance.OBOTAAI_AUDIENCE],
-            expires_in_days=payload.expires_in_days,
-        )
+    if central_issuance.enabled():
+        # Every key is issued by console-core (spec 0090); the engine never mints its own.
+        try:
+            issued = await central_issuance.issue_key(
+                user_email=principal.email,
+                name=payload.name,
+                scopes=list(payload.scopes),
+                audiences=[central_issuance.OBOTAAI_AUDIENCE],
+                expires_in_days=payload.expires_in_days,
+            )
+        except Exception as exc:
+            logger.error(f"Central key issuance failed: {type(exc).__name__}")
+            raise HTTPException(
+                status_code=502,
+                detail="Console could not create the key. Check that your account exists in the console.",
+            )
         await audit(store, "key_created", principal.user_id, principal.email, f"{payload.name} [central {issued['key_id']}]")
         return CreateApiKeyResponse(
             key_id=issued["key_id"], name=payload.name, prefix=issued["key_prefix"], key=issued["key"]
@@ -821,8 +827,15 @@ async def create_api_key(
 
 @keys_router.get("", response_model=ApiKeyListResponse)
 async def list_api_keys(
-    _: Principal = Depends(require_role("admin")), store: MemoryStore = Depends(get_store)
+    principal: Principal = Depends(require_role("admin")), store: MemoryStore = Depends(get_store)
 ) -> ApiKeyListResponse:
+    if central_issuance.enabled():
+        try:
+            rows = await central_issuance.list_keys(user_email=principal.email)
+        except Exception as exc:
+            logger.error(f"Central key list failed: {type(exc).__name__}")
+            raise HTTPException(status_code=502, detail="Console could not list keys.")
+        return ApiKeyListResponse(api_keys=[central_issuance.to_api_key(r) for r in rows])
     return ApiKeyListResponse(api_keys=await store.list_api_keys())
 
 
@@ -832,13 +845,18 @@ async def delete_api_key(
     principal: Principal = Depends(require_role("admin")),
     store: MemoryStore = Depends(get_store),
 ) -> DeletedResponse:
-    if not await store.delete_api_key(key_id):
-        partner_id = central_issuance.partner_uuid(principal.tenant_id)
-        # Not a local key: it may be a centrally issued one owned by this tenant's partner.
-        if not (partner_id and await central_issuance.revoke_key(partner_id=partner_id, key_id=key_id)):
+    if central_issuance.enabled():
+        try:
+            revoked = await central_issuance.revoke_key(user_email=principal.email, key_id=key_id)
+        except Exception as exc:
+            logger.error(f"Central key revoke failed: {type(exc).__name__}")
+            raise HTTPException(status_code=502, detail="Console could not revoke the key.")
+        if not revoked:
             raise _not_found("API key", key_id)
         await audit(store, "key_deleted", principal.user_id, principal.email, f"central {key_id}")
         return DeletedResponse()
+    if not await store.delete_api_key(key_id):
+        raise _not_found("API key", key_id)
     await audit(store, "key_deleted", principal.user_id, principal.email, key_id)
     await mirror_key_revoked(key_id)
     return DeletedResponse()

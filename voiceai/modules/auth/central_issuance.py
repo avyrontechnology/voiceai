@@ -8,7 +8,6 @@ here raises on failure so a caller never believes a key exists when it does not.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
 
 from voiceai.common.errors import ConfigurationError
 from voiceai.common.logger import get_logger
@@ -30,14 +29,6 @@ def enabled() -> bool:
     return bool(env.central_key_issuance and env.service_key_issuer_secret)
 
 
-def partner_uuid(tenant_id: str | None) -> str | None:
-    """Console partner ids are UUIDs; engine-local tenants ("default") cannot own central keys."""
-    try:
-        return str(UUID(str(tenant_id)))
-    except (ValueError, TypeError, AttributeError):
-        return None
-
-
 def _expiry_ms(days: int | None) -> int:
     if not days:
         return 0
@@ -45,14 +36,18 @@ def _expiry_ms(days: int | None) -> int:
 
 
 async def issue_key(
-    *, partner_id: str, name: str, scopes: list[str], audiences: list[str], expires_in_days: int | None
+    *, user_email: str, name: str, scopes: list[str], audiences: list[str], expires_in_days: int | None
 ) -> dict:
-    """Mint a key at console-core. Returns ``{key_id, key, key_prefix}``; ``key`` is shown once."""
+    """Mint a key at console-core for the signed-in user's own partner.
+
+    Returns ``{key_id, key, key_prefix, partner_id}``; ``key`` is shown once. Raises when console-core
+    refuses (no matching console user, wrong secret): the engine never falls back to its own store.
+    """
     if not enabled():
         raise ConfigurationError("Central key issuance is not enabled.")
     return await get_api_key_service_client().issue_service_key(
         issuer_secret=get_environment().service_key_issuer_secret,
-        partner_id=partner_id,
+        user_email=user_email,
         description=name,
         scopes=scopes,
         audiences=audiences,
@@ -60,9 +55,36 @@ async def issue_key(
     )
 
 
-async def revoke_key(*, partner_id: str, key_id: str) -> bool:
+async def list_keys(*, user_email: str) -> list[dict]:
     if not enabled():
-        return False
+        raise ConfigurationError("Central key issuance is not enabled.")
+    return await get_api_key_service_client().list_service_keys(
+        issuer_secret=get_environment().service_key_issuer_secret, user_email=user_email
+    )
+
+
+async def revoke_key(*, user_email: str, key_id: str) -> bool:
+    if not enabled():
+        raise ConfigurationError("Central key issuance is not enabled.")
     return await get_api_key_service_client().revoke_service_key(
-        issuer_secret=get_environment().service_key_issuer_secret, partner_id=partner_id, key_id=key_id
+        issuer_secret=get_environment().service_key_issuer_secret, user_email=user_email, key_id=key_id
+    )
+
+
+def to_api_key(row: dict):
+    """Console-core key row -> the engine's list model (metadata only, never a secret)."""
+    from voiceai.modules.auth.models.apikey import ApiKey
+
+    def _dt(ms: int):
+        return datetime.fromtimestamp(ms / 1000, tz=timezone.utc) if ms else None
+
+    created = _dt(row.get("created_at_ms") or 0)
+    extra = {"created_at": created} if created else {}
+    return ApiKey(
+        key_id=row["key_id"],
+        name=row.get("name") or "Untitled key",
+        prefix=row.get("prefix") or "",
+        scopes=list(row.get("scopes") or []),
+        expires_at=_dt(row.get("expires_at_ms") or 0),
+        **extra,
     )

@@ -83,33 +83,62 @@ class ApiKeyServiceClient(TalkoGRPCClient):
         self,
         *,
         issuer_secret: str,
-        partner_id: str,
         description: str,
         scopes: list[str],
         audiences: list[str],
+        partner_id: str = "",
+        user_email: str = "",
         expires_at_ms: int = 0,
     ) -> dict:
-        """Ask console-core to mint a central key for ``partner_id``; the raw key is returned once."""
+        """Ask console-core to mint a central key. The partner is ``partner_id`` or, when empty, the
+        ``user_email`` user's own partner. The raw key is returned once."""
         response = await self.stub.IssueServiceKey(
             api_key_service_pb2.IssueServiceKeyRequest(
                 issuer_secret=issuer_secret,
                 partner_id=partner_id,
+                user_email=user_email,
                 description=description,
                 scopes=scopes,
                 audiences=audiences,
                 expires_at=expires_at_ms,
             )
         )
-        return {"key_id": response.key_id, "key": response.key, "key_prefix": response.key_prefix}
+        return {
+            "key_id": response.key_id,
+            "key": response.key,
+            "key_prefix": response.key_prefix,
+            "partner_id": response.partner_id,
+        }
 
     @TalkoGRPCClient.call_with_retry
-    async def revoke_service_key(self, *, issuer_secret: str, partner_id: str, key_id: str) -> bool:
+    async def revoke_service_key(
+        self, *, issuer_secret: str, key_id: str, partner_id: str = "", user_email: str = ""
+    ) -> bool:
         response = await self.stub.RevokeServiceKey(
             api_key_service_pb2.RevokeServiceKeyRequest(
-                issuer_secret=issuer_secret, partner_id=partner_id, key_id=key_id
+                issuer_secret=issuer_secret, partner_id=partner_id, user_email=user_email, key_id=key_id
             )
         )
         return bool(response.revoked)
+
+    @TalkoGRPCClient.call_with_retry
+    async def list_service_keys(self, *, issuer_secret: str, user_email: str = "", partner_id: str = "") -> list[dict]:
+        response = await self.stub.ListServiceKeys(
+            api_key_service_pb2.ListServiceKeysRequest(
+                issuer_secret=issuer_secret, partner_id=partner_id, user_email=user_email
+            )
+        )
+        return [
+            {
+                "key_id": k.key_id,
+                "name": k.description,
+                "prefix": k.key_prefix,
+                "scopes": list(k.scopes),
+                "expires_at_ms": k.expires_at,
+                "created_at_ms": k.created_at,
+            }
+            for k in response.keys
+        ]
 
     @TalkoGRPCClient.call_with_retry
     async def get_api_by_partner_id(self, partner_id) -> dict | None:

@@ -191,3 +191,34 @@ async def test_logout_kills_session(ctx):
     assert (await ctx.client.get(f"{AUTH}/me")).status_code == 200
     assert (await ctx.client.post(f"{AUTH}/logout")).status_code == 200
     assert (await ctx.client.get(f"{AUTH}/me")).status_code == 401
+
+
+async def test_keys_are_created_listed_and_revoked_centrally_never_locally(ctx):
+    """spec 0090: with central issuance on, the engine's own store is never touched."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from voiceai.platform import router as platform_router
+
+    await signup_owner(ctx.client)
+    central = MagicMock()
+    central.enabled.return_value = True
+    central.OBOTAAI_AUDIENCE = "obotaai"
+    central.issue_key = AsyncMock(
+        return_value={"key_id": "ck1", "key": "ck_live_secret", "key_prefix": "ck_live_ab", "partner_id": "p"}
+    )
+    central.list_keys = AsyncMock(return_value=[{"key_id": "ck1", "name": "n", "prefix": "ck_live_ab", "scopes": []}])
+    central.to_api_key = platform_router.central_issuance.to_api_key
+    central.revoke_key = AsyncMock(return_value=True)
+    with patch.object(platform_router, "central_issuance", central):
+        created = await ctx.client.post("/api/v1/api-keys", json={"name": "n", "scopes": ["batches:read"]})
+        assert created.status_code == 201 and created.json()["key"] == "ck_live_secret"
+        assert central.issue_key.call_args.kwargs["user_email"]
+        listed = await ctx.client.get("/api/v1/api-keys")
+        assert [k["key_id"] for k in listed.json()["api_keys"]] == ["ck1"]
+        assert (await ctx.client.delete("/api/v1/api-keys/ck1")).status_code == 200
+        central.revoke_key.return_value = False
+        assert (await ctx.client.delete("/api/v1/api-keys/ck1")).status_code == 404
+        central.issue_key.side_effect = RuntimeError("down")
+        failed = await ctx.client.post("/api/v1/api-keys", json={"name": "n", "scopes": []})
+        assert failed.status_code == 502  # no silent local fallback
+    assert (await ctx.client.get("/api/v1/api-keys")).json()["api_keys"] == []  # local store untouched

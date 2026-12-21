@@ -60,6 +60,11 @@ class ApiKeyServiceStub(object):
                 request_serializer=api__key__service__pb2.RevokeServiceKeyRequest.SerializeToString,
                 response_deserializer=api__key__service__pb2.RevokeServiceKeyResponse.FromString,
                 _registered_method=True)
+        self.ListServiceKeys = channel.unary_unary(
+                '/apikey.ApiKeyService/ListServiceKeys',
+                request_serializer=api__key__service__pb2.ListServiceKeysRequest.SerializeToString,
+                response_deserializer=api__key__service__pb2.ListServiceKeysResponse.FromString,
+                _registered_method=True)
 
 
 class ApiKeyServiceServicer(object):
@@ -99,6 +104,12 @@ class ApiKeyServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListServiceKeys(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ApiKeyServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -126,6 +137,11 @@ def add_ApiKeyServiceServicer_to_server(servicer, server):
                     servicer.RevokeServiceKey,
                     request_deserializer=api__key__service__pb2.RevokeServiceKeyRequest.FromString,
                     response_serializer=api__key__service__pb2.RevokeServiceKeyResponse.SerializeToString,
+            ),
+            'ListServiceKeys': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListServiceKeys,
+                    request_deserializer=api__key__service__pb2.ListServiceKeysRequest.FromString,
+                    response_serializer=api__key__service__pb2.ListServiceKeysResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -264,6 +280,33 @@ class ApiKeyService(object):
             '/apikey.ApiKeyService/RevokeServiceKey',
             api__key__service__pb2.RevokeServiceKeyRequest.SerializeToString,
             api__key__service__pb2.RevokeServiceKeyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListServiceKeys(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/apikey.ApiKeyService/ListServiceKeys',
+            api__key__service__pb2.ListServiceKeysRequest.SerializeToString,
+            api__key__service__pb2.ListServiceKeysResponse.FromString,
             options,
             channel_credentials,
             insecure,

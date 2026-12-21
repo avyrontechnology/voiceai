@@ -354,18 +354,16 @@ async def link_talko_partner(
     """One-button Talko link: console-core issues a short-lived key for the caller's own partner,
     the engine connects with it and never shows it. Needs central issuance (spec 0090)."""
     principal = await _require_scope(request, auth, "platform:write")
-    partner_id = central_issuance.partner_uuid(principal.tenant_id)
-    if not (central_issuance.enabled() and partner_id):
-        return error_response(
-            ConfigurationError("One-button link needs a console partner account and central key issuance.")
-        )
+    if not central_issuance.enabled():
+        return error_response(ConfigurationError("One-button link needs central key issuance."))
     issued = await central_issuance.issue_key(
-        partner_id=partner_id,
+        user_email=principal.email,
         name="OtobaAI engine link",
         scopes=central_issuance.TALKO_LINK_SCOPES,
         audiences=[central_issuance.TALKO_AUDIENCE],
         expires_in_days=central_issuance.TALKO_LINK_TTL_DAYS,
     )
+    partner_id = issued["partner_id"]
     try:
         view = await service.connect_partner(
             payload=ConnectTalkoPartnerRequest(
@@ -374,7 +372,7 @@ async def link_talko_partner(
         )
     except Exception:
         # Never leave a live key behind that nothing stored.
-        await central_issuance.revoke_key(partner_id=partner_id, key_id=issued["key_id"])
+        await central_issuance.revoke_key(user_email=principal.email, key_id=issued["key_id"])
         raise
     return success_response(view.model_dump(mode="json"), status_code=201)
 

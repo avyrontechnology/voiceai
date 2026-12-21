@@ -5,8 +5,6 @@ import pytest
 from voiceai.common.errors import ConfigurationError
 from voiceai.modules.auth import central_issuance
 
-PARTNER = "10101010-1010-1010-1010-101010101010"
-
 
 def _env(on=True, secret="s3cret"):
     return patch.object(
@@ -18,8 +16,11 @@ def _env(on=True, secret="s3cret"):
 @pytest.fixture
 def client():
     c = MagicMock()
-    c.issue_service_key = AsyncMock(return_value={"key_id": "k1", "key": "ck_live_x", "key_prefix": "ck_live_ab"})
+    c.issue_service_key = AsyncMock(
+        return_value={"key_id": "k1", "key": "ck_live_x", "key_prefix": "ck_live_ab", "partner_id": "p1"}
+    )
     c.revoke_service_key = AsyncMock(return_value=True)
+    c.list_service_keys = AsyncMock(return_value=[])
     with patch.object(central_issuance, "get_api_key_service_client", return_value=c):
         yield c
 
@@ -33,34 +34,43 @@ def test_enabled_needs_flag_and_secret():
         assert central_issuance.enabled()
 
 
-def test_partner_uuid_rejects_engine_local_tenants():
-    assert central_issuance.partner_uuid(PARTNER) == PARTNER
-    assert central_issuance.partner_uuid("default") is None
-    assert central_issuance.partner_uuid(None) is None
-
-
 @pytest.mark.asyncio
-async def test_issue_passes_secret_scopes_and_expiry(client):
+async def test_issue_resolves_partner_by_email_and_passes_secret(client):
     with _env():
         out = await central_issuance.issue_key(
-            partner_id=PARTNER, name="n", scopes=["talko:*"], audiences=["talko"], expires_in_days=30
+            user_email="a@x.com", name="n", scopes=["talko:*"], audiences=["talko"], expires_in_days=30
         )
     assert out["key"] == "ck_live_x"
     kw = client.issue_service_key.call_args.kwargs
-    assert kw["issuer_secret"] == "s3cret" and kw["audiences"] == ["talko"] and kw["expires_at_ms"] > 0
+    assert kw["user_email"] == "a@x.com" and "partner_id" not in kw
+    assert kw["issuer_secret"] == "s3cret" and kw["expires_at_ms"] > 0
 
 
 @pytest.mark.asyncio
-async def test_issue_refused_when_disabled(client):
-    with _env(on=False), pytest.raises(ConfigurationError):
-        await central_issuance.issue_key(partner_id=PARTNER, name="n", scopes=["a"], audiences=["b"], expires_in_days=None)
+async def test_every_operation_refuses_when_disabled_instead_of_falling_back(client):
+    with _env(on=False):
+        with pytest.raises(ConfigurationError):
+            await central_issuance.issue_key(user_email="a@x.com", name="n", scopes=["a"], audiences=["b"], expires_in_days=None)
+        with pytest.raises(ConfigurationError):
+            await central_issuance.list_keys(user_email="a@x.com")
+        with pytest.raises(ConfigurationError):
+            await central_issuance.revoke_key(user_email="a@x.com", key_id="k1")
     client.issue_service_key.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_revoke_is_noop_when_disabled_and_calls_console_when_on(client):
-    with _env(on=False):
-        assert await central_issuance.revoke_key(partner_id=PARTNER, key_id="k1") is False
-    client.revoke_service_key.assert_not_called()
+async def test_list_and_revoke_use_the_email(client):
     with _env():
-        assert await central_issuance.revoke_key(partner_id=PARTNER, key_id="k1") is True
+        await central_issuance.list_keys(user_email="a@x.com")
+        assert await central_issuance.revoke_key(user_email="a@x.com", key_id="k1") is True
+    assert client.list_service_keys.call_args.kwargs["user_email"] == "a@x.com"
+    assert client.revoke_service_key.call_args.kwargs["user_email"] == "a@x.com"
+
+
+def test_to_api_key_maps_metadata_only():
+    key = central_issuance.to_api_key(
+        {"key_id": "k1", "name": "relay", "prefix": "ck_live_ab", "scopes": ["a"], "expires_at_ms": 0, "created_at_ms": 1735689600000}
+    )
+    assert key.key_id == "k1" and key.prefix == "ck_live_ab" and key.expires_at is None
+    assert key.created_at.year == 2025
+    assert not hasattr(key, "secret")

@@ -12,6 +12,7 @@ service ApiKeyService {
     // Trusted-service issuance of a central key for a partner (spec-0090 phase C/D). Needs the issuer secret.
     rpc IssueServiceKey(IssueServiceKeyRequest) returns (IssueServiceKeyResponse);
     rpc RevokeServiceKey(RevokeServiceKeyRequest) returns (RevokeServiceKeyResponse);
+    rpc ListServiceKeys(ListServiceKeysRequest) returns (ListServiceKeysResponse);
 }
 
 // Request message for validating an API key
@@ -68,17 +69,38 @@ message IssueServiceKeyRequest {
     repeated string scopes = 4;
     repeated string audiences = 5;
     int64 expires_at = 6;  // epoch ms; 0 = never
+    string user_email = 7;  // used when partner_id is empty: the signed-in user's own partner
 }
 message IssueServiceKeyResponse {
     string key_id = 1;
     string key = 2;  // raw secret, returned once
     string key_prefix = 3;
+    string partner_id = 4;  // the partner the key was issued for
 }
 message RevokeServiceKeyRequest {
     string issuer_secret = 1;
     string partner_id = 2;
     string key_id = 3;
+    string user_email = 4;
 }
 message RevokeServiceKeyResponse {
     bool revoked = 1;
+}
+
+message ListServiceKeysRequest {
+    string issuer_secret = 1;
+    string partner_id = 2;
+    string user_email = 3;
+}
+message ServiceKeyInfo {
+    string key_id = 1;
+    string description = 2;
+    string key_prefix = 3;
+    repeated string scopes = 4;
+    repeated string audiences = 5;
+    int64 expires_at = 6;
+    int64 created_at = 7;  // epoch ms
+}
+message ListServiceKeysResponse {
+    repeated ServiceKeyInfo keys = 1;
 }
