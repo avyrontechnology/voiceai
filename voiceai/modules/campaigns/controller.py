@@ -221,6 +221,32 @@ async def dnc_remove(body: DncBody, request: Request, auth: AuthServiceDep, serv
         return error_response(exc)
 
 
+@router.post(C.ARCHIVE_PATH)
+@inject
+async def archive_campaign(
+    campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Hide a draft, completed or stopped campaign from the main list (`platform:write`, spec 0094)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response(await service.set_archived(campaign_id, True, p.tenant_id, p.user_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.post(C.UNARCHIVE_PATH)
+@inject
+async def unarchive_campaign(
+    campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Restore an archived campaign to the main list (`platform:write`, spec 0094)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response(await service.set_archived(campaign_id, False, p.tenant_id, p.user_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
 @router.post(C.RETRY_FAILED_PATH, status_code=HTTP_CREATED)
 @inject
 async def retry_failed(campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:

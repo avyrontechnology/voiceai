@@ -108,6 +108,23 @@ class CampaignsService:
         await self._repo.campaigns.add_event(campaign_id, user_id, campaign.status.value, target.value)
         return await self.get(campaign_id, tenant_id)
 
+    async def set_archived(
+        self, campaign_id: str, archived: bool, tenant_id: str, user_id: str | None
+    ) -> dict[str, Any]:
+        """Archive or restore a draft, completed or stopped campaign (spec 0094); a live one is a 409."""
+        campaign = await self._own(campaign_id, tenant_id)
+        if campaign.status.value not in C.DELETABLE_STATUSES:
+            raise CampaignConflictError(
+                "Stop the campaign before archiving it", details={"status": campaign.status.value}
+            )
+        if campaign.archived != archived:
+            if not await self._repo.campaigns.set_archived(campaign_id, C.DELETABLE_STATUSES, archived):
+                raise CampaignConflictError("Campaign changed concurrently; retry")
+            await self._repo.campaigns.add_event(
+                campaign_id, user_id, campaign.status.value, "archived" if archived else "restored"
+            )
+        return await self.get(campaign_id, tenant_id)
+
     async def delete(self, campaign_id: str, tenant_id: str, user_id: str | None) -> dict[str, Any]:
         """Soft delete a draft, completed or stopped campaign; a live one is a 409 (spec 0093)."""
         campaign = await self._own(campaign_id, tenant_id)

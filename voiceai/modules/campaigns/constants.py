@@ -79,6 +79,8 @@ UPLOADS_PATH = "/campaigns/{campaign_id}/recipients/uploads"
 UPLOAD_ITEM_PATH = "/campaigns/{campaign_id}/recipients/uploads/{upload_id}"
 IMPORT_LEAD_LISTS_PATH = "/campaigns/{campaign_id}/recipients/lead-lists"
 UPLOAD_COMPLETE_PATH = "/campaigns/{campaign_id}/recipients/uploads/{upload_id}/complete"
+ARCHIVE_PATH = "/campaigns/{campaign_id}/archive"
+UNARCHIVE_PATH = "/campaigns/{campaign_id}/unarchive"
 RETRY_FAILED_PATH = "/campaigns/{campaign_id}/retry-failed"
 ACTION_PATH = "/campaigns/{campaign_id}/{action}"
 #: Statuses a campaign may be deleted from; a live one must be stopped first (spec 0093).

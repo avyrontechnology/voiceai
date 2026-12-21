@@ -28,6 +28,8 @@ class Campaign(BaseFields):
     purpose: str = "service"
     window_start: str | None = None
     window_end: str | None = None
+    #: Hidden from the main list but fully intact; only draft/completed/stopped campaigns may be archived (spec 0094).
+    archived: bool = False
 
 
 class Recipient(BaseFields):
