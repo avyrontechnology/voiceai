@@ -125,6 +125,8 @@ class Environment(BaseModel):
     central_key_issuance: bool = False
     #: Shared secret authorising IssueServiceKey/RevokeServiceKey at console-core (`SERVICE_KEY_ISSUER_SECRET`).
     service_key_issuer_secret: str = ""
+    #: Shared secret Talko presents for the two partner-less service routes (spec 0092; empty = routes disabled).
+    talko_service_secret: str = ""
     #: Campaign worker (spec 0084): rows claimed per tick, idle poll interval, and dial provider.
     #: `fake` (default) or `talko` (real PlaceCall with external_ref); the worker refuses anything else.
     #: Comma-separated Talko webhook signing secrets accepted by `POST /campaigns/outcomes` (empty = reject all).

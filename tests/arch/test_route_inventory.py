@@ -184,6 +184,8 @@ PINNED_ROUTES: frozenset[str] = frozenset(
         "POST /api/v1/talko/partners",
         "POST /api/v1/talko/partners/connect",
         "POST /api/v1/talko/partners/link",
+        "GET /api/v1/talko/service/resolve",
+        "POST /api/v1/talko/service/ws-ticket",
         "POST /api/v1/talko/partners/preview",
         "POST /api/v1/talko/partners/{partner_id}/refresh",
         "POST /api/v1/templates/{template_id}/import",

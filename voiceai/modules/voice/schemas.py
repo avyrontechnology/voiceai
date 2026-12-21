@@ -90,6 +90,11 @@ class VoiceContract:
 
         partners: list[VoiceContract.TalkoPartnerView] = Field(default_factory=list)
 
+    class TalkoServiceTicketRequest(BaseModel):
+        """Body for the Talko service's ticket request: which partner's tenant the call socket acts as."""
+
+        partner_id: str = Field(min_length=1, max_length=64)
+
     class LinkTalkoPartnerRequest(BaseModel):
         """Body for the one-button link: the caller's own partner is implied by their session."""
 

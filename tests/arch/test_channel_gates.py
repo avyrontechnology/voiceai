@@ -24,6 +24,8 @@ SOURCE_ROOTS = (
 #: loudly in the same spec — never in advance.
 TICKET_TOUCHED: frozenset[str] = frozenset(
     {
+        "voiceai/modules/voice/schemas.py",
+        "voiceai/modules/voice/tests/test_talko_service.py",
         "voiceai/modules/auth/constants.py",
         "voiceai/modules/auth/controller.py",
         "voiceai/modules/auth/models/session.py",
