@@ -70,6 +70,7 @@ message IssueServiceKeyRequest {
     repeated string audiences = 5;
     int64 expires_at = 6;  // epoch ms; 0 = never
     string user_email = 7;  // used when partner_id is empty: the signed-in user's own partner
+    string user_id = 8;     // preferred over user_email: the console user id from the session
 }
 message IssueServiceKeyResponse {
     string key_id = 1;
@@ -82,6 +83,7 @@ message RevokeServiceKeyRequest {
     string partner_id = 2;
     string key_id = 3;
     string user_email = 4;
+    string user_id = 5;
 }
 message RevokeServiceKeyResponse {
     bool revoked = 1;
@@ -91,6 +93,7 @@ message ListServiceKeysRequest {
     string issuer_secret = 1;
     string partner_id = 2;
     string user_email = 3;
+    string user_id = 4;
 }
 message ServiceKeyInfo {
     string key_id = 1;

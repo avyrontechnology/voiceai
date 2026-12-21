@@ -33,9 +33,10 @@ def _make_service(store, jwt=_JWT):
     return AuthService(store, jwt=jwt, tokens=tokens, users=users, limiter=None)
 
 
-def _patched_env(enabled: bool):
+def _patched_env(enabled: bool, strict: bool = False):
     env = MagicMock()
     env.talko_central_login = enabled
+    env.talko_central_login_strict = strict
     return patch("voiceai.modules.auth.service.get_environment", return_value=env)
 
 
@@ -224,3 +225,48 @@ class TestLoginPerPartnerTenant:
                 await service.login("member@x.test", "whatever", False, client_ip="10.1.0.8")
 
         assert store.tenants == {}
+
+
+class TestStrictCentralLogin:
+    """spec 0090: strict mode = console-core only, never a local-password second chance."""
+
+    async def _store_with_local_user(self):
+        from voiceai.modules.auth.models.user import User
+        from voiceai.modules.auth.service import hash_password
+
+        store = FakeAuthStore()
+        await _StoreUserRepo(store).create(
+            User(user_id="usr_local", email="demo@x.test", name="Demo", password_hash=hash_password("pw-12345"), role="member")
+        )
+        return store
+
+    @pytest.mark.asyncio
+    async def test_unknown_central_user_cannot_fall_back_to_a_local_password(self):
+        from voiceai.modules.auth.errors import InvalidCredentialsError
+
+        service = _make_service(await self._store_with_local_user())
+        client = AsyncMock()
+        client.talko_login = AsyncMock(return_value=None)  # console-core: no such user
+        with _patched_env(True, strict=True), _patched_client(client):
+            with pytest.raises(InvalidCredentialsError):
+                await service.login("demo@x.test", "pw-12345", False, client_ip="1.1.1.1")
+
+    @pytest.mark.asyncio
+    async def test_console_outage_fails_closed_not_open(self):
+        from voiceai.common.errors import DependencyUnavailableError
+
+        service = _make_service(await self._store_with_local_user())
+        client = AsyncMock()
+        client.talko_login = AsyncMock(side_effect=RuntimeError("console down"))
+        with _patched_env(True, strict=True), _patched_client(client):
+            with pytest.raises(DependencyUnavailableError):
+                await service.login("demo@x.test", "pw-12345", False, client_ip="1.1.1.1")
+
+    @pytest.mark.asyncio
+    async def test_non_strict_keeps_the_local_fallback(self):
+        service = _make_service(await self._store_with_local_user())
+        client = AsyncMock()
+        client.talko_login = AsyncMock(return_value=None)
+        with _patched_env(True, strict=False), _patched_client(client):
+            user, _ = await service.login("demo@x.test", "pw-12345", False, client_ip="1.1.1.1")
+        assert user.user_id == "usr_local"

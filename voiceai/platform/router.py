@@ -791,6 +791,7 @@ async def create_api_key(
         try:
             issued = await central_issuance.issue_key(
                 user_email=principal.email,
+                user_id=principal.user_id,
                 name=payload.name,
                 scopes=list(payload.scopes),
                 audiences=[central_issuance.OBOTAAI_AUDIENCE],
@@ -831,7 +832,7 @@ async def list_api_keys(
 ) -> ApiKeyListResponse:
     if central_issuance.enabled():
         try:
-            rows = await central_issuance.list_keys(user_email=principal.email)
+            rows = await central_issuance.list_keys(user_email=principal.email, user_id=principal.user_id)
         except Exception as exc:
             logger.error(f"Central key list failed: {type(exc).__name__}")
             raise HTTPException(status_code=502, detail="Console could not list keys.")
@@ -847,7 +848,9 @@ async def delete_api_key(
 ) -> DeletedResponse:
     if central_issuance.enabled():
         try:
-            revoked = await central_issuance.revoke_key(user_email=principal.email, key_id=key_id)
+            revoked = await central_issuance.revoke_key(
+                user_email=principal.email, user_id=principal.user_id, key_id=key_id
+            )
         except Exception as exc:
             logger.error(f"Central key revoke failed: {type(exc).__name__}")
             raise HTTPException(status_code=502, detail="Console could not revoke the key.")

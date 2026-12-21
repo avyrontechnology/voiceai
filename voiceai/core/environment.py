@@ -227,6 +227,11 @@ class Environment(BaseModel):
     #: delegate branch fails open to local on any transport error).
     #: ``TALKO_CENTRAL_LOGIN`` in the environment.
     talko_central_login: bool = True
+    #: spec 0090: when true (and `talko_central_login`), sign-in is console-core ONLY — no local-password
+    #: fallback for unknown users and no fail-open when console-core is unreachable (it returns 503).
+    #: Off by default so seeded/demo engine users keep working until they are migrated.
+    #: ``TALKO_CENTRAL_LOGIN_STRICT`` in the environment.
+    talko_central_login_strict: bool = False
     #: talko's gRPC server (PlaceCall/ListDids/ListAiAgentDids) — the opposite
     #: direction from console_grpc_host above. Empty host disables this client.
     #: ``TALKO_GRPC_HOST`` in the environment.

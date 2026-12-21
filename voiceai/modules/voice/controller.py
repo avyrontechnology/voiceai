@@ -358,6 +358,7 @@ async def link_talko_partner(
         return error_response(ConfigurationError("One-button link needs central key issuance."))
     issued = await central_issuance.issue_key(
         user_email=principal.email,
+        user_id=principal.user_id,
         name="OtobaAI engine link",
         scopes=central_issuance.TALKO_LINK_SCOPES,
         audiences=[central_issuance.TALKO_AUDIENCE],
@@ -372,7 +373,9 @@ async def link_talko_partner(
         )
     except Exception:
         # Never leave a live key behind that nothing stored.
-        await central_issuance.revoke_key(user_email=principal.email, key_id=issued["key_id"])
+        await central_issuance.revoke_key(
+            user_email=principal.email, user_id=principal.user_id, key_id=issued["key_id"]
+        )
         raise
     return success_response(view.model_dump(mode="json"), status_code=201)
 

@@ -7,6 +7,7 @@ here raises on failure so a caller never believes a key exists when it does not.
 
 from __future__ import annotations
 
+from uuid import UUID
 from datetime import datetime, timedelta, timezone
 
 from voiceai.common.errors import ConfigurationError
@@ -29,6 +30,14 @@ def enabled() -> bool:
     return bool(env.central_key_issuance and env.service_key_issuer_secret)
 
 
+def console_user_id(user_id: str | None) -> str:
+    """The principal's id if it is a console user UUID (central login), else ''. Engine-local ids are not."""
+    try:
+        return str(UUID(str(user_id)))
+    except (ValueError, TypeError, AttributeError):
+        return ""
+
+
 def _expiry_ms(days: int | None) -> int:
     if not days:
         return 0
@@ -36,7 +45,13 @@ def _expiry_ms(days: int | None) -> int:
 
 
 async def issue_key(
-    *, user_email: str, name: str, scopes: list[str], audiences: list[str], expires_in_days: int | None
+    *,
+    user_email: str,
+    user_id: str | None = None,
+    name: str,
+    scopes: list[str],
+    audiences: list[str],
+    expires_in_days: int | None,
 ) -> dict:
     """Mint a key at console-core for the signed-in user's own partner.
 
@@ -48,6 +63,7 @@ async def issue_key(
     return await get_api_key_service_client().issue_service_key(
         issuer_secret=get_environment().service_key_issuer_secret,
         user_email=user_email,
+        user_id=console_user_id(user_id),
         description=name,
         scopes=scopes,
         audiences=audiences,
@@ -55,19 +71,24 @@ async def issue_key(
     )
 
 
-async def list_keys(*, user_email: str) -> list[dict]:
+async def list_keys(*, user_email: str, user_id: str | None = None) -> list[dict]:
     if not enabled():
         raise ConfigurationError("Central key issuance is not enabled.")
     return await get_api_key_service_client().list_service_keys(
-        issuer_secret=get_environment().service_key_issuer_secret, user_email=user_email
+        issuer_secret=get_environment().service_key_issuer_secret,
+        user_email=user_email,
+        user_id=console_user_id(user_id),
     )
 
 
-async def revoke_key(*, user_email: str, key_id: str) -> bool:
+async def revoke_key(*, user_email: str, key_id: str, user_id: str | None = None) -> bool:
     if not enabled():
         raise ConfigurationError("Central key issuance is not enabled.")
     return await get_api_key_service_client().revoke_service_key(
-        issuer_secret=get_environment().service_key_issuer_secret, user_email=user_email, key_id=key_id
+        issuer_secret=get_environment().service_key_issuer_secret,
+        user_email=user_email,
+        user_id=console_user_id(user_id),
+        key_id=key_id,
     )
 
 

@@ -18,7 +18,7 @@ import logging
 from datetime import timedelta, timezone
 
 from voiceai.common.datetime_utils import utc_now
-from voiceai.common.errors import ConflictError, InvalidRequestError
+from voiceai.common.errors import ConflictError, DependencyUnavailableError, InvalidRequestError
 from voiceai.common.ids import new_id
 from voiceai.common.logger import get_logger
 from voiceai.common.tenancy import TenantContext
@@ -308,8 +308,16 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
                 # it as a transport failure by falling through to local auth.
                 raise
             except Exception as exc:
+                if get_environment().talko_central_login_strict:
+                    # Strict: never fail open to a local password when console-core cannot answer.
+                    logger.warning("Central login via gRPC failed (strict, refusing): %s", type(exc).__name__)
+                    raise DependencyUnavailableError("Sign-in is temporarily unavailable. Try again shortly.")
                 # gRPC failed - fall through to local auth
                 logger.warning("Central login via gRPC failed: %s", exc)
+            if get_environment().talko_central_login_strict:
+                # Strict: console-core answered "no such user / wrong password"; there is no second chance locally.
+                await self.audit("login_failed", email=email.strip().lower(), detail="central login refused")
+                raise InvalidCredentialsError("Invalid email or password")
         
         # Local authentication fallback
         user = await self._users.get_by_email(email)

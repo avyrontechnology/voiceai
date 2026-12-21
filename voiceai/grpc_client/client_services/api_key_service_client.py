@@ -88,6 +88,7 @@ class ApiKeyServiceClient(TalkoGRPCClient):
         audiences: list[str],
         partner_id: str = "",
         user_email: str = "",
+        user_id: str = "",
         expires_at_ms: int = 0,
     ) -> dict:
         """Ask console-core to mint a central key. The partner is ``partner_id`` or, when empty, the
@@ -97,6 +98,7 @@ class ApiKeyServiceClient(TalkoGRPCClient):
                 issuer_secret=issuer_secret,
                 partner_id=partner_id,
                 user_email=user_email,
+                user_id=user_id,
                 description=description,
                 scopes=scopes,
                 audiences=audiences,
@@ -112,20 +114,22 @@ class ApiKeyServiceClient(TalkoGRPCClient):
 
     @TalkoGRPCClient.call_with_retry
     async def revoke_service_key(
-        self, *, issuer_secret: str, key_id: str, partner_id: str = "", user_email: str = ""
+        self, *, issuer_secret: str, key_id: str, partner_id: str = "", user_email: str = "", user_id: str = ""
     ) -> bool:
         response = await self.stub.RevokeServiceKey(
             api_key_service_pb2.RevokeServiceKeyRequest(
-                issuer_secret=issuer_secret, partner_id=partner_id, user_email=user_email, key_id=key_id
+                issuer_secret=issuer_secret, partner_id=partner_id, user_email=user_email, user_id=user_id, key_id=key_id
             )
         )
         return bool(response.revoked)
 
     @TalkoGRPCClient.call_with_retry
-    async def list_service_keys(self, *, issuer_secret: str, user_email: str = "", partner_id: str = "") -> list[dict]:
+    async def list_service_keys(
+        self, *, issuer_secret: str, user_email: str = "", user_id: str = "", partner_id: str = ""
+    ) -> list[dict]:
         response = await self.stub.ListServiceKeys(
             api_key_service_pb2.ListServiceKeysRequest(
-                issuer_secret=issuer_secret, partner_id=partner_id, user_email=user_email
+                issuer_secret=issuer_secret, partner_id=partner_id, user_email=user_email, user_id=user_id
             )
         )
         return [

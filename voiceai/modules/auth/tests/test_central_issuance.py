@@ -74,3 +74,21 @@ def test_to_api_key_maps_metadata_only():
     assert key.key_id == "k1" and key.prefix == "ck_live_ab" and key.expires_at is None
     assert key.created_at.year == 2025
     assert not hasattr(key, "secret")
+
+
+def test_console_user_id_only_passes_real_uuids():
+    uid = "44444444-4444-4444-4444-444444444444"
+    assert central_issuance.console_user_id(uid) == uid
+    assert central_issuance.console_user_id("usr_ab12cd") == ""  # engine-local id is never sent as a console id
+    assert central_issuance.console_user_id(None) == ""
+
+
+@pytest.mark.asyncio
+async def test_console_user_id_is_sent_alongside_the_email(client):
+    uid = "44444444-4444-4444-4444-444444444444"
+    with _env():
+        await central_issuance.list_keys(user_email="a@x.com", user_id=uid)
+        await central_issuance.list_keys(user_email="a@x.com", user_id="usr_local")
+    first, second = client.list_service_keys.call_args_list
+    assert first.kwargs["user_id"] == uid
+    assert second.kwargs["user_id"] == ""

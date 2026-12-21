@@ -67,7 +67,8 @@ async def test_link_revokes_the_key_when_connect_fails():
     issuance = _issuance()
     with pytest.raises(RuntimeError):
         await _call(_service(error=RuntimeError("talko down")), issuance)
-    issuance.revoke_key.assert_awaited_once_with(user_email="a@x.com", key_id="k1")
+    issuance.revoke_key.assert_awaited_once()
+    assert issuance.revoke_key.call_args.kwargs["user_email"] == "a@x.com" and issuance.revoke_key.call_args.kwargs["key_id"] == "k1"
 
 
 @pytest.mark.asyncio
