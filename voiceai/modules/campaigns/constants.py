@@ -79,7 +79,13 @@ UPLOADS_PATH = "/campaigns/{campaign_id}/recipients/uploads"
 UPLOAD_ITEM_PATH = "/campaigns/{campaign_id}/recipients/uploads/{upload_id}"
 IMPORT_LEAD_LISTS_PATH = "/campaigns/{campaign_id}/recipients/lead-lists"
 UPLOAD_COMPLETE_PATH = "/campaigns/{campaign_id}/recipients/uploads/{upload_id}/complete"
+RETRY_FAILED_PATH = "/campaigns/{campaign_id}/retry-failed"
 ACTION_PATH = "/campaigns/{campaign_id}/{action}"
+#: Statuses a campaign may be deleted from; a live one must be stopped first (spec 0093).
+DELETABLE_STATUSES = frozenset({"draft", "completed", "stopped"})
+RETRYABLE_STATUSES = frozenset({"completed", "stopped"})
+RETRY_PAGE_SIZE = 500
+RETRY_NAME_SUFFIX = " (retry)"
 SCOPE_PLATFORM_READ = "platform:read"
 SCOPE_PLATFORM_WRITE = "platform:write"
 SCOPE_REQUIRED_TEMPLATE = "Requires scope {scope}"

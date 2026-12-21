@@ -221,6 +221,32 @@ async def dnc_remove(body: DncBody, request: Request, auth: AuthServiceDep, serv
         return error_response(exc)
 
 
+@router.post(C.RETRY_FAILED_PATH, status_code=HTTP_CREATED)
+@inject
+async def retry_failed(campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:
+    """New draft campaign holding this one's failed recipients (`platform:write`, spec 0093)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response(
+            await service.retry_failed(campaign_id, p.tenant_id, p.user_id), status_code=HTTP_CREATED
+        )
+    except AppError as exc:
+        return error_response(exc)
+
+
+@router.delete(C.CAMPAIGN_ITEM_PATH)
+@inject
+async def delete_campaign(
+    campaign_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Soft delete a draft, completed or stopped campaign (`platform:write`, spec 0093)."""
+    p = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        return success_response(await service.delete(campaign_id, p.tenant_id, p.user_id))
+    except AppError as exc:
+        return error_response(exc)
+
+
 @router.post(C.ACTION_PATH)
 @inject
 async def campaign_action(

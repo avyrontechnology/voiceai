@@ -71,6 +71,14 @@ class MemoryCampaignStore:
         """List for tenant."""
         return [c.model_copy(deep=True) for c in self.rows.values() if c.tenant_id == tenant_id]
 
+    async def soft_delete(self, campaign_id: str, allowed: frozenset[str]) -> bool:
+        """Drop the campaign row (recipients and attempts stay) while its status is allowed."""
+        row = self.rows.get(campaign_id)
+        if row is None or row.status.value not in allowed:
+            return False
+        del self.rows[campaign_id]
+        return True
+
     async def add_event(self, campaign_id: str, actor: str | None, old: str, new: str) -> None:
         """Add event."""
         self.events.append((campaign_id, actor, old, new))

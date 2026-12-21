@@ -108,6 +108,66 @@ class CampaignsService:
         await self._repo.campaigns.add_event(campaign_id, user_id, campaign.status.value, target.value)
         return await self.get(campaign_id, tenant_id)
 
+    async def delete(self, campaign_id: str, tenant_id: str, user_id: str | None) -> dict[str, Any]:
+        """Soft delete a draft, completed or stopped campaign; a live one is a 409 (spec 0093)."""
+        campaign = await self._own(campaign_id, tenant_id)
+        if campaign.status.value not in C.DELETABLE_STATUSES:
+            raise CampaignConflictError(
+                "Stop the campaign before deleting it", details={"status": campaign.status.value}
+            )
+        if not await self._repo.campaigns.soft_delete(campaign_id, C.DELETABLE_STATUSES):
+            raise CampaignConflictError("Campaign changed concurrently; retry")
+        await self._repo.campaigns.add_event(campaign_id, user_id, campaign.status.value, "deleted")
+        return {"campaign_id": campaign_id, "deleted": True}
+
+    async def retry_failed(self, campaign_id: str, tenant_id: str, user_id: str | None) -> dict[str, Any]:
+        """Copy the failed and exhausted recipients into a NEW draft campaign (spec 0093); the source is untouched."""
+        source = await self._own(campaign_id, tenant_id)
+        if source.status.value not in C.RETRYABLE_STATUSES:
+            raise CampaignConflictError(
+                "Only a completed or stopped campaign can be retried", details={"status": source.status.value}
+            )
+        rows = []
+        for status in (C.RecipientStatus.FAILED, C.RecipientStatus.EXHAUSTED):
+            after: str | None = None
+            while True:
+                page = await self._repo.recipients.list_page(campaign_id, status, after, C.RETRY_PAGE_SIZE)
+                rows.extend(page)
+                if len(page) < C.RETRY_PAGE_SIZE:
+                    break
+                after = page[-1].recipient_id
+        if not rows:
+            raise CampaignInvalidError("No failed recipients to retry")
+        body = CampaignCreate(
+            name=(source.name[: C.MAX_NAME_LENGTH - len(C.RETRY_NAME_SUFFIX)] + C.RETRY_NAME_SUFFIX),
+            agent_id=source.agent_id,
+            from_numbers=source.from_numbers,
+            max_concurrency=source.max_concurrency,
+            shards=source.shards,
+            max_attempts=source.max_attempts,
+            retry_delay_seconds=source.retry_delay_seconds,
+            retry_max_delay_seconds=source.retry_max_delay_seconds,
+            purpose=source.purpose,  # type: ignore[arg-type]  # why: stored value came from the same Literal
+            window_start=source.window_start,
+            window_end=source.window_end,
+        )
+        fresh = new_campaign(body, tenant_id, user_id, self._ids, source.partner_id)
+        await self._repo.campaigns.insert(fresh)
+        now = self._clock.now()
+        for row in rows:
+            meta: dict[str, str] = {}
+            if row.consent_source:
+                meta["consent_source"] = row.consent_source
+            if row.consent_at:
+                meta["consent_at"] = row.consent_at.isoformat()
+            if row.timezone and row.timezone_source == "csv":
+                meta["timezone"] = row.timezone
+            await self._repo.recipients.add(
+                new_recipient(fresh, row.phone_e164, dict(row.variables), self._ids, meta), now
+            )
+        logger.info("campaign retry created", extra={"campaign_id": fresh.campaign_id, "source": campaign_id})
+        return await self._view(fresh)
+
     async def start_upload(self, campaign_id: str, tenant_id: str) -> UploadView:
         """Open a resumable upload session."""
         await self._own(campaign_id, tenant_id)

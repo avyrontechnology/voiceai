@@ -114,6 +114,15 @@ class MongoCampaignStore:
         cursor = self._c.find({"tenant_id": tenant_id, "is_active": True}).sort("created_at", ASCENDING).limit(MAX_LIST)
         return [_model(Campaign, d) async for d in cursor]
 
+    async def soft_delete(self, campaign_id: str, allowed: frozenset[str]) -> bool:
+        """Hide a campaign (rows, attempts and billing are kept) only while its status is in `allowed`."""
+        await self._ix.ensure()
+        updated = await self._c.find_one_and_update(
+            {ID: campaign_id, "is_active": True, "status": {"$in": sorted(allowed)}},
+            {"$set": {"is_active": False}, "$inc": {"version": 1}},
+        )
+        return updated is not None
+
     async def add_event(self, campaign_id: str, actor: str | None, old: str, new: str) -> None:
         """Append one audit row."""
         await self._events.insert_one(
