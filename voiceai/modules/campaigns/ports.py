@@ -73,6 +73,10 @@ class CampaignStore(Protocol):
     async def add_event(self, campaign_id: str, actor: str | None, old: str, new: str) -> None:
         """Add event."""
 
+    async def soft_delete(self, campaign_id: str, allowed: frozenset[str]) -> bool:
+        """Soft delete only while the status is in `allowed` (compare-and-set); False when it changed or is gone."""
+        ...
+
 
 class RecipientStore(Protocol):
     """Recipient persistence; every mutation is a compare-and-set, never read-modify-write."""
