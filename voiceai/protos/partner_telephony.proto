@@ -24,6 +24,8 @@ message PlaceCallRequest {
     // Caller's opaque correlation id (<= 64 chars, [A-Za-z0-9_-]). Persisted on the CDR and echoed in the
     // signed call.completed webhook so the caller can match outcomes to its own attempt. Optional.
     optional string external_ref = 6;
+    // Per-call hard cap in seconds (campaigns). Optional; 0/absent keeps the vendor default.
+    optional int32 max_call_seconds = 7;
 }
 
 message PlaceCallResponse {

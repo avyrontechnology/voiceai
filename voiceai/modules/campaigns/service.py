@@ -164,6 +164,8 @@ class CampaignsService:
             max_attempts=source.max_attempts,
             retry_delay_seconds=source.retry_delay_seconds,
             retry_max_delay_seconds=source.retry_max_delay_seconds,
+            pacing_ratio=source.pacing_ratio,
+            max_call_seconds=source.max_call_seconds,
             purpose=source.purpose,  # type: ignore[arg-type]  # why: stored value came from the same Literal
             window_start=source.window_start,
             window_end=source.window_end,

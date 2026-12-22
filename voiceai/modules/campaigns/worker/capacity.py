@@ -35,7 +35,7 @@ class Capacity:
         by_partner: dict[str, list[Campaign]] = {}
         for c in campaigns:
             used = await self.attempts.count_in_flight(campaign_id=c.campaign_id)
-            rooms[c.campaign_id] = max(c.max_concurrency - used, 0)
+            rooms[c.campaign_id] = max(c.max_concurrency * c.pacing_ratio - used, 0)
             by_partner.setdefault(c.partner_id, []).append(c)
         out: dict[str, int] = {}
         for partner, group in by_partner.items():

@@ -48,6 +48,7 @@ async def test_accepted_returns_call_id_and_sends_the_external_ref_once():
         "voiceai_agent_id": "ag",
         "partner_id": "p-1",
         "external_ref": "att-1",
+        "max_call_seconds": None,
         "timeout": 0,
     }
 
@@ -91,3 +92,11 @@ async def test_partner_resolver_accepts_only_partner_uuid_slugs():
     for slug in ("acme", "", "0B8F3C1E-2D4A-4E6B-9C1D-7A5E3F2B1C0D", "default"):
         assert await AuthStorePartnerResolver(_Store(slug)).partner_for_tenant("t") is None
     assert await AuthStorePartnerResolver(_Store(None)).partner_for_tenant("t") is None
+
+
+async def test_max_call_seconds_is_forwarded_only_when_set():
+    client = _Client({"call_id": "c", "message": "ok"})
+    await TalkoDialProvider(client).place_call(
+        to_e164="+919876543210", from_did=None, external_ref="a", agent_id="ag", partner_id="p", max_call_seconds=90
+    )
+    assert client.calls[0]["max_call_seconds"] == 90

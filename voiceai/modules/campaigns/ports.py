@@ -45,7 +45,14 @@ class DialProvider(Protocol):
     """Place one call. Raise on timeout/unknown: the caller treats that as `unknown`, never retries."""
 
     async def place_call(
-        self, *, to_e164: str, from_did: str | None, external_ref: str, agent_id: str, partner_id: str
+        self,
+        *,
+        to_e164: str,
+        from_did: str | None,
+        external_ref: str,
+        agent_id: str,
+        partner_id: str,
+        max_call_seconds: int | None = None,
     ) -> DialResult:
         """Place call."""
         ...
