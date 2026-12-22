@@ -15,6 +15,7 @@ LEAD_LISTS_PATH: Final[str] = "/lead-lists"
 LEAD_LIST_CSV_PATH: Final[str] = "/lead-lists/csv"
 LEAD_LIST_ITEM_PATH: Final[str] = "/lead-lists/{lead_list_id}"
 LEAD_LIST_LEADS_PATH: Final[str] = "/lead-lists/{lead_list_id}/leads"
+LEAD_ITEM_PATH: Final[str] = "/lead-lists/{lead_list_id}/leads/{lead_id}"
 
 #: Scopes (local copy of the retired platform tools-routes scopes — cross-module
 #: constant imports are banned, so every module that rides them redeclares the
@@ -47,6 +48,17 @@ NAME_TARGET: Final[str] = "name"
 #: Abuse guard on one CSV upload (AGENTS.md §4) — independent of the 1000-entry
 #: cap `CreateBatchRequest.entries` enforces at materialization time.
 MAX_CSV_ROWS: Final[int] = 50_000
+
+#: Limits for a hand-edited lead (spec 0095), mirroring what a campaign recipient accepts.
+MIN_PHONE_DIGITS: Final[int] = 7
+MAX_CUSTOM_FIELDS: Final[int] = 30
+MAX_FIELD_KEY_LENGTH: Final[int] = 64
+MAX_FIELD_VALUE_LENGTH: Final[int] = 500
+MAX_LEAD_NAME_LENGTH: Final[int] = 200
+LEAD_UNKNOWN_MESSAGE: Final[str] = "Lead not found"
+LEAD_PHONE_INVALID_MESSAGE: Final[str] = "Phone number is not valid"
+LEAD_PHONE_DUPLICATE_MESSAGE: Final[str] = "This phone number is already in the list"
+LEAD_FIELDS_INVALID_MESSAGE: Final[str] = "Custom fields have an empty or oversized name or value, or too many fields"
 
 #: Client-visible messages (identifiers only, never secrets or exception text).
 LEAD_LIST_UNKNOWN_MESSAGE: Final[str] = "Lead list not found"

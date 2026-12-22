@@ -7,7 +7,13 @@ from typing import ClassVar
 from voiceai.common.constants import HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_NOT_FOUND
 from voiceai.common.errors import AppError, ErrorCode
 
-__all__ = ["LeadListConflictError", "LeadListError", "LeadListInvalidError", "LeadListNotFoundError"]
+__all__ = [
+    "LeadListConflictError",
+    "LeadListError",
+    "LeadListInvalidError",
+    "LeadListNotFoundError",
+    "LeadNotFoundError",
+]
 
 
 class LeadListError(AppError):
@@ -20,6 +26,13 @@ class LeadListNotFoundError(LeadListError):
     Fail-closed with no oracle: unknown and foreign lists answer the same
     404, so callers cannot probe for other tenants' rows.
     """
+
+    code: ClassVar[ErrorCode] = ErrorCode.NOT_FOUND
+    http_status: ClassVar[int] = HTTP_NOT_FOUND
+
+
+class LeadNotFoundError(LeadListError):
+    """The addressed lead does not exist in this list (or was removed)."""
 
     code: ClassVar[ErrorCode] = ErrorCode.NOT_FOUND
     http_status: ClassVar[int] = HTTP_NOT_FOUND

@@ -30,7 +30,8 @@ from voiceai.core.container import VoiceAIContainer
 from voiceai.modules.auth import SESSION_COOKIE, AuthService, Principal, ensure_permitted, request_principal
 from voiceai.modules.lead_lists import constants as C
 from voiceai.modules.lead_lists.errors import LeadListInvalidError
-from voiceai.modules.lead_lists.helpers import wire_lead_list, wire_lead_list_list, wire_lead_page
+from voiceai.modules.lead_lists.helpers import wire_lead, wire_lead_list, wire_lead_list_list, wire_lead_page
+from voiceai.modules.lead_lists.schemas import LeadCreate, LeadUpdate
 from voiceai.modules.lead_lists.service import LeadListsService
 
 __all__ = ["router"]
@@ -99,7 +100,9 @@ async def create_lead_list_from_csv(
     try:
         mapping = _decode_field_mapping(field_mapping)
         if duplicate_option not in _DUPLICATE_OPTIONS:
-            raise LeadListInvalidError(C.DUPLICATE_OPTION_INVALID_MESSAGE, details={"duplicate_option": duplicate_option})
+            raise LeadListInvalidError(
+                C.DUPLICATE_OPTION_INVALID_MESSAGE, details={"duplicate_option": duplicate_option}
+            )
         raw = await file.read()
         try:
             text = raw.decode("utf-8")
@@ -121,7 +124,9 @@ async def list_lead_lists(request: Request, auth: AuthServiceDep, service: Servi
 
 @router.get(C.LEAD_LIST_ITEM_PATH)
 @inject
-async def read_lead_list(lead_list_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:
+async def read_lead_list(
+    lead_list_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
     """Resolve one lead list by natural key (`platform:read`)."""
     await _require_scope(request, auth, C.SCOPE_PLATFORM_READ)
     try:
@@ -133,11 +138,55 @@ async def read_lead_list(lead_list_id: str, request: Request, auth: AuthServiceD
 
 @router.delete(C.LEAD_LIST_ITEM_PATH)
 @inject
-async def delete_lead_list(lead_list_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep) -> JSONResponse:
+async def delete_lead_list(
+    lead_list_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
     """Soft-delete one lead list and its leads (`platform:write`)."""
     principal = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
     try:
         await service.delete_lead_list(lead_list_id, principal.user_id)
+    except AppError as exc:
+        return error_response(exc)
+    return success_response({C.STATE_KEY: C.STATE_DELETED})
+
+
+@router.post(C.LEAD_LIST_LEADS_PATH, status_code=HTTP_CREATED)
+@inject
+async def add_lead(
+    lead_list_id: str, body: LeadCreate, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Add one lead to a list by hand (`platform:write`, spec 0095)."""
+    principal = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        lead = await service.add_lead(lead_list_id, body, principal.user_id)
+    except AppError as exc:
+        return error_response(exc)
+    return success_response(wire_lead(lead), status_code=HTTP_CREATED)
+
+
+@router.patch(C.LEAD_ITEM_PATH)
+@inject
+async def update_lead(
+    lead_list_id: str, lead_id: str, body: LeadUpdate, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Edit one lead's phone, name and custom fields (`platform:write`, spec 0095)."""
+    principal = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        lead = await service.update_lead(lead_list_id, lead_id, body, principal.user_id)
+    except AppError as exc:
+        return error_response(exc)
+    return success_response(wire_lead(lead))
+
+
+@router.delete(C.LEAD_ITEM_PATH)
+@inject
+async def delete_lead(
+    lead_list_id: str, lead_id: str, request: Request, auth: AuthServiceDep, service: ServiceDep
+) -> JSONResponse:
+    """Soft-delete one lead (`platform:write`, spec 0095)."""
+    principal = await _require_scope(request, auth, C.SCOPE_PLATFORM_WRITE)
+    try:
+        await service.delete_lead(lead_list_id, lead_id, principal.user_id)
     except AppError as exc:
         return error_response(exc)
     return success_response({C.STATE_KEY: C.STATE_DELETED})
