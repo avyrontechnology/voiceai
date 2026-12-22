@@ -49,6 +49,7 @@ async def list_executions(
     agent_id: str | None = None,
     batch_id: str | None = None,
     status: str | None = None,
+    external_ref: str | None = None,
 ) -> JSONResponse:
     """List this tenant's call records, newest first, filtered.
 
@@ -59,12 +60,13 @@ async def list_executions(
         agent_id: Optional filter, calls placed for this agent.
         batch_id: Optional filter, calls belonging to this batch.
         status: Optional filter, calls in this status.
+        external_ref: Optional filter, the call placed for this campaign attempt id.
 
     Returns:
         The enveloped list of matching executions.
     """
     await _require_scope(request, auth, C.READ_SCOPE)
-    records = await service.list_all(agent_id=agent_id, batch_id=batch_id, status=status)
+    records = await service.list_all(agent_id=agent_id, batch_id=batch_id, status=status, external_ref=external_ref)
     listed = [ExecutionResponse.from_model(record) for record in records]
     return success_response(ExecutionListResponse(executions=listed))
 

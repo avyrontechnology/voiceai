@@ -57,6 +57,7 @@ class ExecutionRepository:
         agent_id: str | None = None,
         batch_id: str | None = None,
         status: str | None = None,
+        external_ref: str | None = None,
     ) -> list[Execution]:
         """Return the tenant's executions, newest first, filtered.
 
@@ -68,6 +69,7 @@ class ExecutionRepository:
             agent_id: Keep only calls placed for this agent.
             batch_id: Keep only calls belonging to this batch.
             status: Keep only calls in this status.
+            external_ref: Keep only the call placed for this campaign attempt id.
 
         Returns:
             Matching executions, newest first.
@@ -82,6 +84,8 @@ class ExecutionRepository:
             if batch_id is not None and record.batch_id != batch_id:
                 continue
             if status is not None and record.status.value != status:
+                continue
+            if external_ref is not None and record.external_ref != external_ref:
                 continue
             found.append(record)
         found.sort(key=lambda item: ensure_aware_utc(item.started_at), reverse=True)
