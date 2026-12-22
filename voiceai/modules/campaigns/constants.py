@@ -5,7 +5,6 @@ from __future__ import annotations
 from enum import Enum
 
 MODULE_NAME = "campaigns"
-FLAG_NAME = "campaigns_v2_enabled"
 
 DEFAULT_SHARDS = 64
 DEFAULT_CLAIM_BATCH = 200
@@ -163,7 +162,6 @@ RETRYABLE_REJECTIONS = frozenset({"busy", "busy_rejected", "trunk_unavailable"})
 
 DEFAULT_POLICY_PACK = "IN-2026-12"
 PURPOSE_PROMOTIONAL = "promotional"
-PURPOSES = ("promotional", "transactional", "service")
 SKIP_DNC = "dnc"
 SKIP_CONSENT = "consent"
 SKIP_UNSUPPORTED_COUNTRY = "unsupported_country"
@@ -176,8 +174,6 @@ COMPLIANCE_COLUMNS = ("timezone", "consent_source", "consent_at")
 HHMM_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"
 SKIP_NO_TENANT = "no_tenant"
 LINE_WAIT_SECONDS = 5
-DEFAULT_PARTNER_MAX_CONCURRENCY = 200
-DEFAULT_LINE_CAPACITY = 5
 DISPOSITION_VERSION = 1
 REPORT_PATH = "/campaigns/{campaign_id}/report"
 TIMELINE_PATH = "/campaigns/{campaign_id}/recipients/{recipient_id}/timeline"
