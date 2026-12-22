@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from voiceai.modules.campaigns.ports import AttemptStore, CampaignStore, DncStore, RecipientStore, UploadStore
+from voiceai.modules.campaigns.ports import (
+    AttemptStore,
+    CampaignStore,
+    DailyCounter,
+    DncStore,
+    RecipientStore,
+    UploadStore,
+)
 
 __all__ = ["CampaignsRepository"]
 
@@ -18,3 +25,4 @@ class CampaignsRepository:
     attempts: AttemptStore
     uploads: UploadStore
     dnc: DncStore
+    daily: DailyCounter | None = None

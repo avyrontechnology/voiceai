@@ -490,3 +490,27 @@ class MemoryDncStore:
     async def list_page(self, tenant_id: str, after: str | None, limit: int) -> list[str]:
         """Phones after the cursor."""
         return [p for p in sorted(self.rows.get(tenant_id, ())) if after is None or p > after][:limit]
+
+
+class MemoryDailyCounter:
+    """Per-day call counts; no await between check and write, so `take` is atomic on one event loop."""
+
+    def __init__(self) -> None:
+        self.counts: dict[tuple[str, str], int] = {}
+
+    async def take(self, campaign_id: str, day: str, cap: int) -> bool:
+        """Take."""
+        key = (campaign_id, day)
+        if self.counts.get(key, 0) >= cap:
+            return False
+        self.counts[key] = self.counts.get(key, 0) + 1
+        return True
+
+    async def give_back(self, campaign_id: str, day: str) -> None:
+        """Give back."""
+        key = (campaign_id, day)
+        self.counts[key] = max(self.counts.get(key, 0) - 1, 0)
+
+    async def used(self, campaign_id: str, day: str) -> int:
+        """Used."""
+        return self.counts.get((campaign_id, day), 0)

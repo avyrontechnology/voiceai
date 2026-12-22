@@ -63,7 +63,7 @@ class WorkerLoop:
             await self.outcomes.reconcile(self.outcome_source)
         running = await self.campaigns.list_running()
         capacity = self.dialer.capacity
-        allowance = await capacity.allocate(running) if capacity else {}
+        allowance = await capacity.allocate(running, self.clock.now()) if capacity else {}
         if capacity:
             await capacity.refresh_lines(running)
         for campaign in running:

@@ -244,6 +244,22 @@ class Decision:
     reason: str | None = None
 
 
+class DailyCounter(Protocol):
+    """Calls placed per campaign per local day, for the daily call cap."""
+
+    async def take(self, campaign_id: str, day: str, cap: int) -> bool:
+        """Count one more call today when that stays within `cap`; False (nothing counted) when the day is full.
+
+        Atomic across workers: two workers asking for the last slot cannot both get it.
+        """
+
+    async def give_back(self, campaign_id: str, day: str) -> None:
+        """Undo one `take` for a call that was never placed (never below zero)."""
+
+    async def used(self, campaign_id: str, day: str) -> int:
+        """Calls counted for this campaign on this day."""
+
+
 class DncStore(Protocol):
     """Per-tenant do-not-call list. Numbers are E.164; a tenant never sees another tenant's entries."""
 

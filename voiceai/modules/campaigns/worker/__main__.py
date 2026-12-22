@@ -16,6 +16,7 @@ from voiceai.modules.campaigns.adapters.memory import AllowAll, FakeTrunk
 from voiceai.modules.campaigns.adapters.mongo import (
     MongoAttemptStore,
     MongoCampaignStore,
+    MongoDailyCounter,
     MongoDncStore,
     MongoIndexes,
     MongoRecipientStore,
@@ -58,13 +59,15 @@ async def main() -> None:
     )
     trunk: DialProvider = FakeTrunk() if env.campaign_dial_provider == "fake" else build_talko_provider(env)
     billing: Any = stub if env.campaign_dial_provider == "fake" else build_wallet_billing()
+    daily = MongoDailyCounter(db, indexes)
     capacity = Capacity(
         attempts,
         env.campaign_partner_max_concurrency,
         env.campaign_line_capacity,
         enforce=env.campaign_dial_provider != "fake",
+        daily=daily,
     )
-    dialer = Dialer(campaigns, recipients, attempts, trunk, billing, policy, clock, ids, capacity=capacity)
+    dialer = Dialer(campaigns, recipients, attempts, trunk, billing, policy, clock, ids, capacity=capacity, daily=daily)
     loop = WorkerLoop(
         f"worker-{uuid.uuid4().hex[:8]}",
         campaigns,

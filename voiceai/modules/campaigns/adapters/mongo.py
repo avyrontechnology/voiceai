@@ -55,6 +55,9 @@ class MongoIndexes:
             partialFilterExpression={"billing_state": C.BillingState.PENDING.value},
         )
         await self._db[Collections.CAMPAIGN_COUNTERS.value].create_index([("campaign_id", ASCENDING)])
+        await self._db[Collections.CAMPAIGN_DAILY_COUNTS.value].create_index(
+            [("campaign_id", ASCENDING), ("day", ASCENDING)], unique=True
+        )
         await self._db[Collections.DNC_ENTRIES.value].create_index(
             [("tenant_id", ASCENDING), ("phone_e164", ASCENDING)], unique=True
         )
@@ -470,3 +473,33 @@ class MongoDncStore:
             query["phone_e164"] = {"$gt": after}
         cursor = self._c.find(query, {"phone_e164": 1}).sort("phone_e164", ASCENDING).limit(limit)
         return [d["phone_e164"] async for d in cursor]
+
+
+class MongoDailyCounter:
+    """Daily call counts, one small row per (campaign, day). `take` is one atomic conditional increment."""
+
+    def __init__(self, db: Any, ix: MongoIndexes) -> None:
+        self._c = db[Collections.CAMPAIGN_DAILY_COUNTS.value]
+        self._ix = ix
+
+    async def take(self, campaign_id: str, day: str, cap: int) -> bool:
+        """Increment only while below `cap`. A full day makes the upsert collide with its own row: that is "no"."""
+        await self._ix.ensure()
+        try:
+            await self._c.update_one(
+                {"campaign_id": campaign_id, "day": day, "count": {"$lt": cap}}, {"$inc": {"count": 1}}, upsert=True
+            )
+        except DuplicateKeyError:
+            return False
+        return True
+
+    async def give_back(self, campaign_id: str, day: str) -> None:
+        """Decrement, but never below zero."""
+        await self._ix.ensure()
+        await self._c.update_one({"campaign_id": campaign_id, "day": day, "count": {"$gt": 0}}, {"$inc": {"count": -1}})
+
+    async def used(self, campaign_id: str, day: str) -> int:
+        """Used."""
+        await self._ix.ensure()
+        doc = await self._c.find_one({"campaign_id": campaign_id, "day": day}, {"count": 1})
+        return int(doc["count"]) if doc else 0

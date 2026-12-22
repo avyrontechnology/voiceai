@@ -109,6 +109,8 @@ class Collections(str, Enum):
     CAMPAIGN_UPLOADS = "campaign_uploads"
     #: Per (campaign, shard) status counters `$inc`-ed on every recipient transition (no hot document).
     CAMPAIGN_COUNTERS = "campaign_counters"
+    #: Calls placed per (campaign, local day) for the daily call cap; one small row per campaign per day.
+    CAMPAIGN_DAILY_COUNTS = "campaign_daily_counts"
     #: Per-tenant do-not-call numbers for campaigns (unique per tenant + phone).
     DNC_ENTRIES = "dnc_entries"
     #: One row per agent with an embeddable widget enabled (widget module,

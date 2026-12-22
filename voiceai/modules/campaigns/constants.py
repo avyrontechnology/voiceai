@@ -101,6 +101,10 @@ DEFAULT_PACING_RATIO = 1
 MAX_PACING_RATIO = 5
 MAX_CALL_SECONDS_LIMIT = 3600
 MIN_CALL_SECONDS = 10
+#: Most calls a campaign may be limited to per day, and the zone whose midnight starts a new day.
+MAX_DAILY_CALL_CAP = 100_000
+DEFAULT_CAP_TIMEZONE = "Asia/Kolkata"
+DAILY_CAP_HOLD = "daily_cap"
 MAX_NAME_LENGTH = 200
 UTF8_TAIL_BYTES = 3
 ACTIONS = ("start", "pause", "resume", "stop")

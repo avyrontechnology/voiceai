@@ -27,6 +27,9 @@ class Campaign(BaseFields):
     retry_max_delay_seconds: int = C.DEFAULT_RETRY_MAX_DELAY_SECONDS
     pacing_ratio: int = C.DEFAULT_PACING_RATIO
     max_call_seconds: int | None = None
+    #: Most calls placed per local day (None = no limit); the day starts at midnight in `cap_timezone`.
+    daily_call_cap: int | None = None
+    cap_timezone: str = C.DEFAULT_CAP_TIMEZONE
     purpose: str = "service"
     window_start: str | None = None
     window_end: str | None = None
