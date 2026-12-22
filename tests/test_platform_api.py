@@ -391,3 +391,15 @@ async def test_wallet_rejects_non_positive_topup(client):
 async def test_template_not_found(client):
     assert (await client.get("/api/v1/templates/nope")).status_code == 404
     assert (await client.post("/api/v1/templates/nope/import")).status_code == 404
+
+
+async def test_executions_filter_by_campaign_attempt_ids_accepts_repeats_and_caps_the_count(client):
+    await _simulate_call(client)
+    one = await client.get("/api/v1/executions", params={"external_ref": "att-none"})
+    assert one.status_code == 200 and one.json()["data"] == {"executions": []}
+    several = await client.get("/api/v1/executions", params=[("external_ref", "a"), ("external_ref", "b")])
+    assert several.status_code == 200 and several.json()["data"] == {"executions": []}
+    unfiltered = await client.get("/api/v1/executions")
+    assert len(unfiltered.json()["data"]["executions"]) == 1  # a missing filter still lists everything
+    too_many = await client.get("/api/v1/executions", params=[("external_ref", str(i)) for i in range(51)])
+    assert too_many.status_code == 422

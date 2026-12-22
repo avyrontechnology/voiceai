@@ -579,7 +579,11 @@ def _build_executions_repository(db_client: Any) -> Any:
     from voiceai.modules.executions.models import Execution
     from voiceai.modules.executions.repository import ExecutionRepository
 
-    return ExecutionRepository(_scoped_collection(db_client, Collections.PLATFORM_EXECUTIONS, Execution))
+    from voiceai.core.db import InMemoryDatabase
+    from voiceai.modules.executions.indexes import ExecutionIndexes
+
+    indexes = None if isinstance(db_client, InMemoryDatabase) else ExecutionIndexes(db_client)
+    return ExecutionRepository(_scoped_collection(db_client, Collections.PLATFORM_EXECUTIONS, Execution), indexes)
 
 
 def _build_executions_service(db_client: Any) -> Any:
