@@ -295,3 +295,23 @@ async def test_engine_execution_without_or_with_bad_ids_stores_none():
     for output in ({}, {"external_ref": 7, "call_sid": ""}, {"external_ref": "x" * 65, "call_sid": "y" * 129}):
         saved = await record_engine_execution(_SaveStore(), agent_id="a1", output=output)
         assert (saved.external_ref, saved.call_sid) == (None, None)
+
+
+async def test_list_filters_by_the_campaign_attempt_id_and_stays_inside_the_tenant() -> None:
+    """A campaign attempt finds its own call by `external_ref`, never another tenant's."""
+    db = InMemoryDatabase()
+
+    def scoped() -> ExecutionRepository:
+        return ExecutionRepository(_scoped_collection(db, Collections.PLATFORM_EXECUTIONS, Execution))
+
+    mine, other = _execution(), _execution(ExecutionStatus.FAILED)
+    mine.external_ref = "att-1"
+    other.external_ref = "att-2"
+    with bind_tenant(TenantContext(tenant_id="tenant-a", request_id="r1")):
+        await scoped().create(mine)
+        await scoped().create(other)
+        found = await scoped().list_all(external_ref="att-1")
+        assert [row.id for row in found] == [mine.id]
+        assert await scoped().list_all(external_ref="nope") == []
+    with bind_tenant(TenantContext(tenant_id="tenant-b", request_id="r2")):
+        assert await scoped().list_all(external_ref="att-1") == []

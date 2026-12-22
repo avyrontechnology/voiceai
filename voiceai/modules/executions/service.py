@@ -40,6 +40,7 @@ class ExecutionsService:
         agent_id: str | None = None,
         batch_id: str | None = None,
         status: str | None = None,
+        external_ref: str | None = None,
     ) -> list[Execution]:
         """Return this tenant's call records, newest first, filtered.
 
@@ -47,11 +48,12 @@ class ExecutionsService:
             agent_id: Keep only calls placed for this agent.
             batch_id: Keep only calls belonging to this batch.
             status: Keep only calls in this status.
+            external_ref: Keep only the call placed for this campaign attempt id.
 
         Returns:
             Matching executions.
         """
-        return await self._repo.list_all(agent_id=agent_id, batch_id=batch_id, status=status)
+        return await self._repo.list_all(agent_id=agent_id, batch_id=batch_id, status=status, external_ref=external_ref)
 
     async def get(self, execution_id: str) -> Execution:
         """Return one call record.
