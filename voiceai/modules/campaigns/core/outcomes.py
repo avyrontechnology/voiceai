@@ -72,11 +72,6 @@ def match_signature(secrets: Sequence[OutcomeSecret], header: str, body: bytes, 
     return matched
 
 
-def verify_signature(secrets: Sequence[str], header: str, body: bytes, now: datetime) -> bool:
-    """True when any plain secret signed the header."""
-    return match_signature([OutcomeSecret(s) for s in secrets], header, body, now) is not None
-
-
 def classify(call_status: str | None, talk_time: object, detail: dict[str, str | int] | None = None) -> OutcomeReport:
     """Map Talko's call status to an attempt outcome; only answered calls with talk time are billable."""
     seconds = int(talk_time) if isinstance(talk_time, (int, float)) and talk_time > 0 else 0
