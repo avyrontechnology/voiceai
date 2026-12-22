@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.core.capacity import CircuitBreaker
@@ -215,6 +215,11 @@ class Dialer:
         **fields: str,
     ) -> None:
         await self.attempts.cas_state(attempt.attempt_id, expected=C.AttemptState.RESERVED, new=state, **fields)
+        deadline = self.clock.now() + timedelta(minutes=C.GIVE_UP_AFTER_MINUTES)
         await self.recipients.cas(
-            recipient.recipient_id, expected=C.RecipientStatus.DIALING, token=token, new=rec_status, lease_until=None
+            recipient.recipient_id,
+            expected=C.RecipientStatus.DIALING,
+            token=token,
+            new=rec_status,
+            lease_until=deadline if rec_status == C.RecipientStatus.AWAITING_OUTCOME else None,
         )

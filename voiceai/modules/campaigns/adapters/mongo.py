@@ -340,10 +340,13 @@ class MongoAttemptStore:
         )
         return updated is not None
 
-    async def stale(self, state: C.AttemptState, before: datetime, limit: int) -> list[Attempt]:
-        """Attempts in `state` started before `before`."""
+    async def stale(
+        self, state: C.AttemptState, before: datetime, limit: int, after: datetime | None = None
+    ) -> list[Attempt]:
+        """Attempts in `state` started before `before` (and after `after`, when given)."""
         await self._ix.ensure()
-        cursor = self._c.find({"state": state.value, "started_at": {"$lt": before}}).limit(limit)
+        window: dict[str, datetime] = {"$lt": before} if after is None else {"$lt": before, "$gt": after}
+        cursor = self._c.find({"state": state.value, "started_at": window}).limit(limit)
         return [_model(Attempt, d) async for d in cursor]
 
     async def count_in_flight(

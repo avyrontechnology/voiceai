@@ -51,12 +51,17 @@ def verify_signature(secrets: Sequence[str], header: str, body: bytes, now: date
 def classify(call_status: str | None, talk_time: object, detail: dict[str, str | int] | None = None) -> OutcomeReport:
     """Map Talko's call status to an attempt outcome; only answered calls with talk time are billable."""
     seconds = int(talk_time) if isinstance(talk_time, (int, float)) and talk_time > 0 else 0
-    status = (call_status or "").lower()
+    status = normalize_status(call_status)
     if status == "answered":
         return OutcomeReport(C.AttemptState.ANSWERED if seconds else C.AttemptState.MISSED, seconds, detail or {})
-    if status in C.MISSED_STATUSES:
+    if C.STATUS_OUTCOMES.get(status) == "missed":
         return OutcomeReport(C.AttemptState.MISSED, 0, detail or {})
     return OutcomeReport(C.AttemptState.FAILED, 0, detail or {})
+
+
+def normalize_status(call_status: str | None) -> str:
+    """Lower case with spaces and hyphens as `_`, so `No Answer`, `no-answer` and `no_answer` are one key."""
+    return (call_status or "").strip().lower().replace("-", "_").replace(" ", "_")
 
 
 @dataclass
@@ -78,6 +83,9 @@ class OutcomeProcessor:
         if attempt.state == C.AttemptState.RESERVED:
             return "deferred"
         won = False
+        detail = dict(report.detail)
+        if attempt.call_id:
+            detail.pop("call_id", None)  # never replace the id Talko gave at dial time
         for expected in RESOLVABLE:
             won = await self.attempts.cas_state(
                 attempt_id,
@@ -93,7 +101,7 @@ class OutcomeProcessor:
                     str(report.detail.get("hangup_cause", "")),
                 ),
                 disposition_version=C.DISPOSITION_VERSION,
-                **report.detail,
+                **detail,
                 billing_state=(
                     C.BillingState.PENDING if report.state == C.AttemptState.ANSWERED else C.BillingState.NOT_APPLICABLE
                 ),
@@ -109,7 +117,7 @@ class OutcomeProcessor:
 
     async def _advance_recipient(self, attempt: Attempt, report: OutcomeReport) -> None:
         """Answered/failed finish the recipient; a missed call is retried per the campaign policy (never an answer)."""
-        for expected in (C.RecipientStatus.AWAITING_OUTCOME, C.RecipientStatus.DIALING):
+        for expected in (C.RecipientStatus.AWAITING_OUTCOME, C.RecipientStatus.DIALING, C.RecipientStatus.FAILED):
             if report.state == C.AttemptState.MISSED:
                 campaign = await self.campaigns.get(attempt.campaign_id)
                 recipient = await self.recipients.get(attempt.recipient_id)
@@ -127,8 +135,10 @@ class OutcomeProcessor:
                         return
                     continue
             target = C.RecipientStatus.ANSWERED if report.state == C.AttemptState.ANSWERED else C.RecipientStatus.FAILED
+            if expected == C.RecipientStatus.FAILED and target == expected:
+                return  # already failed (a late failure changes nothing)
             if await self.recipients.cas(
-                attempt.recipient_id, expected=expected, token=None, new=target, lease_until=None
+                attempt.recipient_id, expected=expected, token=None, new=target, lease_until=None, skip_reason=None
             ):
                 return
 
@@ -160,13 +170,18 @@ class OutcomeProcessor:
         """Resolve stale `accepted` attempts, give up as `unknown`, and retry pending charges."""
         now = self.clock.now()
         touched = 0
-        for attempt in await self.attempts.stale(
-            C.AttemptState.ACCEPTED, now - timedelta(minutes=C.RECONCILE_AFTER_MINUTES), batch
-        ):
+        ask_after = now - timedelta(minutes=C.RECONCILE_AFTER_MINUTES)
+        give_up = now - timedelta(minutes=C.GIVE_UP_AFTER_MINUTES)
+        work = (
+            *(await self.attempts.stale(C.AttemptState.ACCEPTED, ask_after, batch)),
+            # A dial that timed out is `unknown` from the start; ask about it too, but only until the deadline.
+            *(await self.attempts.stale(C.AttemptState.UNKNOWN, ask_after, batch, after=give_up)),
+        )
+        for attempt in work:
             report = await source.fetch(attempt) if source is not None else None  # type: ignore[attr-defined]
             if report is not None:
                 touched += await self.apply(attempt.attempt_id, report) == "applied"
-            elif attempt.started_at and attempt.started_at < now - timedelta(minutes=C.GIVE_UP_AFTER_MINUTES):
+            elif attempt.state == C.AttemptState.ACCEPTED and attempt.started_at and attempt.started_at < give_up:
                 touched += await self.attempts.cas_state(
                     attempt.attempt_id, expected=C.AttemptState.ACCEPTED, new=C.AttemptState.UNKNOWN
                 )
@@ -186,6 +201,9 @@ def outcome_detail(payload: dict[str, object]) -> dict[str, str | int]:
     total = payload.get("total_call_duration")
     if isinstance(total, (int, float)) and total > 0:
         out["total_seconds"] = int(total)
+    call_id = payload.get("call_id")
+    if isinstance(call_id, str) and 0 < len(call_id) <= C.EXTERNAL_REF_MAX * 2:
+        out["call_id"] = call_id
     url = payload.get("call_recording")
     if isinstance(url, str) and url.startswith("https://") and len(url) <= 1024:
         out["recording_url"] = url

@@ -21,11 +21,21 @@ async def run_until_idle(loops: list[WorkerLoop], limit: int = 50) -> None:
             return
 
 
+async def give_up_on_silent_calls(w: World, loops: list[WorkerLoop]) -> None:
+    """The fake carrier never reports; move past the deadline so unanswered calls end and the campaign can complete."""
+    w.clock.advance((C.GIVE_UP_AFTER_MINUTES + 1) * 60)
+    await run_until_idle(loops)
+    await loops[0].tick()
+
+
 async def test_two_replicas_dial_everyone_once_then_complete():
     w = World(recipients=30)
     await w.seed()
-    await run_until_idle([replica(w, "a"), replica(w, "b")])
+    loops = [replica(w, "a"), replica(w, "b")]
+    await run_until_idle(loops)
     assert len(w.trunk.calls) == len(set(w.trunk.calls)) == 30
+    assert w.campaigns.rows["c1"].status == C.CampaignStatus.RUNNING  # calls still awaiting their outcome
+    await give_up_on_silent_calls(w, loops)
     assert w.campaigns.rows["c1"].status == C.CampaignStatus.COMPLETED
 
 
@@ -34,7 +44,7 @@ async def test_campaign_completes_when_nothing_left_to_dispatch():
     await w.seed()
     loops = [replica(w, "a")]
     await run_until_idle(loops)
-    await loops[0].tick()
+    await give_up_on_silent_calls(w, loops)
     assert w.campaigns.rows["c1"].status == C.CampaignStatus.COMPLETED
     assert ("c1", None, "running", "completed") in w.campaigns.events
 
@@ -84,6 +94,7 @@ async def test_drifted_counters_cannot_end_a_campaign_early():
         w.recipients._counts.setdefault(("c1", shard), {})[RS.PENDING] = 0
     await run_until_idle([loop])
     assert len(w.trunk.calls) == 4, "every recipient still dialed despite the corrupt counters"
+    await give_up_on_silent_calls(w, [loop])
     assert w.campaigns.rows["c1"].status == C.CampaignStatus.COMPLETED
 
 

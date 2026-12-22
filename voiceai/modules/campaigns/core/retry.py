@@ -44,7 +44,12 @@ async def park_for_retry(
     """Move the recipient to its next attempt (`pending`, due later) or to `exhausted`; None when the CAS lost."""
     if attempts_used >= campaign.max_attempts:
         won = await recipients.cas(
-            recipient_id, expected=expected, token=token, new=C.RecipientStatus.EXHAUSTED, lease_until=None
+            recipient_id,
+            expected=expected,
+            token=token,
+            new=C.RecipientStatus.EXHAUSTED,
+            lease_until=None,
+            skip_reason=None,
         )
         return C.RecipientStatus.EXHAUSTED if won else None
     won = await recipients.cas(
@@ -55,5 +60,6 @@ async def park_for_retry(
         queue_at=now + retry_delay(campaign, attempts_used, unit),
         lease_token=None,
         lease_until=None,
+        skip_reason=None,
     )
     return C.RecipientStatus.PENDING if won else None
