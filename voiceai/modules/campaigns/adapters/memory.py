@@ -100,6 +100,10 @@ class MemoryCampaignStore:
         return True
 
 
+def _utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
 class MemoryRecipientStore:
     """Recipient store; no await between check and write, so each CAS is atomic on one event loop.
 
@@ -303,7 +307,10 @@ class MemoryAttemptStore:
         found = [
             a
             for a in self.rows.values()
-            if a.state == state and a.started_at and a.started_at < before and (after is None or a.started_at > after)
+            if a.state == state
+            and a.started_at
+            and _utc(a.started_at) < before
+            and (after is None or _utc(a.started_at) > after)
         ]
         return found[:limit]
 

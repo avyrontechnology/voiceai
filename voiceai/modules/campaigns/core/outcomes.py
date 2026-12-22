@@ -11,7 +11,7 @@ import hmac
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
@@ -57,6 +57,11 @@ def classify(call_status: str | None, talk_time: object, detail: dict[str, str |
     if C.STATUS_OUTCOMES.get(status) == "missed":
         return OutcomeReport(C.AttemptState.MISSED, 0, detail or {})
     return OutcomeReport(C.AttemptState.FAILED, 0, detail or {})
+
+
+def as_utc(moment: datetime) -> datetime:
+    """Mongo returns naive datetimes (UTC); treat them as UTC so they compare with aware clocks."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
 def normalize_status(call_status: str | None) -> str:
@@ -181,7 +186,9 @@ class OutcomeProcessor:
             report = await source.fetch(attempt) if source is not None else None  # type: ignore[attr-defined]
             if report is not None:
                 touched += await self.apply(attempt.attempt_id, report) == "applied"
-            elif attempt.state == C.AttemptState.ACCEPTED and attempt.started_at and attempt.started_at < give_up:
+            elif (
+                attempt.state == C.AttemptState.ACCEPTED and attempt.started_at and as_utc(attempt.started_at) < give_up
+            ):
                 touched += await self.attempts.cas_state(
                     attempt.attempt_id, expected=C.AttemptState.ACCEPTED, new=C.AttemptState.UNKNOWN
                 )

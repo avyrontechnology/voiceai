@@ -15,7 +15,7 @@ import grpc
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
-from voiceai.modules.campaigns.core.outcomes import classify, normalize_status, outcome_detail
+from voiceai.modules.campaigns.core.outcomes import as_utc, classify, normalize_status, outcome_detail
 from voiceai.modules.campaigns.models import Attempt
 from voiceai.modules.campaigns.ports import OutcomeReport
 
@@ -49,7 +49,7 @@ class TalkoOutcomeSource:
         status = normalize_status(found.get("call_status"))
         if status not in C.IN_PROGRESS_STATUSES or attempt.started_at is None:
             return None
-        if self._clock() - attempt.started_at < timedelta(minutes=C.STUCK_AFTER_MINUTES):
+        if self._clock() - as_utc(attempt.started_at) < timedelta(minutes=C.STUCK_AFTER_MINUTES):
             return None
         return OutcomeReport(C.AttemptState.FAILED, 0, {"raw_status": status, "hangup_cause": C.NO_OUTCOME_REASON})
 
