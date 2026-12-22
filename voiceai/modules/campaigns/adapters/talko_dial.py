@@ -28,6 +28,7 @@ class PlaceCallClient(Protocol):
         partner_id: str,
         external_ref: str,
         timeout: float,
+        max_call_seconds: int | None = None,
     ) -> dict[str, Any]:
         """Place one call; raise on any failure."""
 
@@ -39,7 +40,14 @@ class TalkoDialProvider:
         self._client, self._timeout = client, timeout
 
     async def place_call(
-        self, *, to_e164: str, from_did: str | None, external_ref: str, agent_id: str, partner_id: str
+        self,
+        *,
+        to_e164: str,
+        from_did: str | None,
+        external_ref: str,
+        agent_id: str,
+        partner_id: str,
+        max_call_seconds: int | None = None,
     ) -> DialResult:
         """Accepted -> call id (may be empty for AI-bridge calls); definite rejection -> reason; else raise."""
         try:
@@ -50,6 +58,7 @@ class TalkoDialProvider:
                 partner_id=partner_id,
                 external_ref=external_ref,
                 timeout=self._timeout,
+                max_call_seconds=max_call_seconds,
             )
         except grpc.aio.AioRpcError as exc:
             reason = DEFINITE_REJECTIONS.get(exc.code())

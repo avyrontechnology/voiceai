@@ -38,6 +38,8 @@ class CampaignCreate(BaseModel):
     retry_max_delay_seconds: int = Field(
         default=C.DEFAULT_RETRY_MAX_DELAY_SECONDS, ge=C.MIN_RETRY_DELAY_SECONDS, le=C.DEFAULT_RETRY_MAX_DELAY_SECONDS
     )
+    pacing_ratio: int = Field(default=C.DEFAULT_PACING_RATIO, ge=1, le=C.MAX_PACING_RATIO)
+    max_call_seconds: int | None = Field(default=None, ge=C.MIN_CALL_SECONDS, le=C.MAX_CALL_SECONDS_LIMIT)
     purpose: Literal["promotional", "transactional", "service"] = "service"
     window_start: str | None = Field(default=None, pattern=C.HHMM_PATTERN)
     window_end: str | None = Field(default=None, pattern=C.HHMM_PATTERN)
@@ -67,6 +69,8 @@ class CampaignView(BaseModel):
     max_attempts: int
     retry_delay_seconds: int
     retry_max_delay_seconds: int
+    pacing_ratio: int = C.DEFAULT_PACING_RATIO
+    max_call_seconds: int | None = None
     purpose: str
     window_start: str | None
     window_end: str | None

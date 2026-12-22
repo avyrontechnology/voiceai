@@ -499,7 +499,18 @@ async def process_call_hangup(self: LifecycleSession) -> None:
     return
 
 
-def _max_call_duration_s(task_config: Any) -> float | None:  # why: legacy task config is an open dict
+def _campaign_call_cap_s(context_data: Any) -> float | None:  # why: Talko context is an open dict
+    """Per-call cap a campaign sent through Talko (`recipient_data.max_call_duration_seconds`), or None."""
+    data = (context_data or {}).get("recipient_data") if isinstance(context_data, dict) else None
+    raw = data.get("max_call_duration_seconds") if isinstance(data, dict) else None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
+        return None
+    return float(raw)
+
+
+def _max_call_duration_s(
+    task_config: Any, context_data: Any = None
+) -> float | None:  # why: legacy task config is an open dict
     """Read the max-call-duration cap in seconds, or None when unset/disabled (spec 0042 Slice B).
 
     Defensive on purpose: legacy rows may lack the key, carry None, or hold a
@@ -514,6 +525,9 @@ def _max_call_duration_s(task_config: Any) -> float | None:  # why: legacy task 
     Returns:
         The positive cap in seconds, or None when no cap applies.
     """
+    campaign_cap = _campaign_call_cap_s(context_data)
+    if campaign_cap is not None:
+        return campaign_cap  # a campaign's own limit overrides the agent's default
     inner = (task_config or {}).get("task_config", {}) if isinstance(task_config, dict) else {}
     raw = inner.get("call_terminate", None) if isinstance(inner, dict) else None
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
@@ -539,7 +553,7 @@ async def check_for_completion(self: LifecycleSession) -> None:
         # None → skip, never crash the watchdog); the web arm keeps its legacy
         # timeout teardown, the telephony arm hangs up with goodbye (the same
         # _hangup_after_goodbye path the inactivity hangup already uses there).
-        max_call_duration_s = _max_call_duration_s(self.task_config)
+        max_call_duration_s = _max_call_duration_s(self.task_config, getattr(self, "context_data", None))
         if (
             self.is_web_based_call
             and max_call_duration_s is not None

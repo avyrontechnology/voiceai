@@ -405,12 +405,21 @@ class FakeTrunk:
         self.reject: set[str] = set()
         self.explode: set[str] = set()
         self.reject_reason = "invalid"
+        self.max_call_seconds: list[int | None] = []
 
     async def place_call(
-        self, *, to_e164: str, from_did: str | None, external_ref: str, agent_id: str, partner_id: str
+        self,
+        *,
+        to_e164: str,
+        from_did: str | None,
+        external_ref: str,
+        agent_id: str,
+        partner_id: str,
+        max_call_seconds: int | None = None,
     ) -> DialResult:
         """Place call."""
         self.calls.append(external_ref)
+        self.max_call_seconds.append(max_call_seconds)
         if to_e164 in self.explode:
             raise TimeoutError("carrier did not answer")
         if to_e164 in self.reject:

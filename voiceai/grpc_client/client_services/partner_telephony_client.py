@@ -68,6 +68,7 @@ class TalkoPartnerTelephonyClient(TalkoGRPCClient):
         partner_id: str,
         external_ref: str,
         timeout: float,
+        max_call_seconds: int | None = None,
     ) -> dict:
         """Single, never-retried PlaceCall for campaigns.
 
@@ -81,6 +82,7 @@ class TalkoPartnerTelephonyClient(TalkoGRPCClient):
             voiceai_agent_id=voiceai_agent_id,
             partner_id=partner_id,
             external_ref=external_ref,
+            **({"max_call_seconds": max_call_seconds} if max_call_seconds else {}),
         )
         response = await self.stub.PlaceCall(request, timeout=timeout)
         return {"call_id": response.call_id, "message": response.message}

@@ -112,6 +112,7 @@ class Dialer:
                 external_ref=attempt.attempt_id,
                 agent_id=campaign.agent_id,
                 partner_id=campaign.partner_id,
+                max_call_seconds=campaign.max_call_seconds,
             )
         except Exception:  # why: any error after the call may have left means the carrier might have dialed
             self.breaker.failure(self.clock.now())

@@ -25,6 +25,8 @@ class Campaign(BaseFields):
     max_attempts: int = C.DEFAULT_MAX_ATTEMPTS
     retry_delay_seconds: int = C.DEFAULT_RETRY_DELAY_SECONDS
     retry_max_delay_seconds: int = C.DEFAULT_RETRY_MAX_DELAY_SECONDS
+    pacing_ratio: int = C.DEFAULT_PACING_RATIO
+    max_call_seconds: int | None = None
     purpose: str = "service"
     window_start: str | None = None
     window_end: str | None = None

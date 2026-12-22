@@ -451,3 +451,11 @@ def test_update_preprocessed_tree_node_advances_the_llm_agent():
     llm_agent = SimpleNamespace(update_current_node=MagicMock())
     hangup.update_preprocessed_tree_node(SimpleNamespace(tools={"llm_agent": llm_agent}))
     llm_agent.update_current_node.assert_called_once_with()
+
+
+def test_campaign_call_cap_overrides_the_agent_cap_and_bad_values_fall_back():
+    agent = {"task_config": {"call_terminate": 600}}
+    assert hangup._max_call_duration_s(agent, {"recipient_data": {"max_call_duration_seconds": 90}}) == 90.0
+    for bad in (0, -5, True, "90", None):
+        assert hangup._max_call_duration_s(agent, {"recipient_data": {"max_call_duration_seconds": bad}}) == 600.0
+    assert hangup._max_call_duration_s(agent, None) == 600.0

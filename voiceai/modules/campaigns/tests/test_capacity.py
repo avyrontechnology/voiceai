@@ -158,3 +158,30 @@ async def test_breaker_holds_dispatch_without_consuming_attempts_then_recovers()
     w.clock.advance(40)
     await run(loop, 10)
     assert len(w.trunk.calls) > placed and loop.dialer.breaker.failures == 0
+
+
+async def test_pacing_ratio_multiplies_the_in_flight_allowance_but_the_partner_cap_still_holds():
+    w = World(recipients=40)
+    w.campaigns.rows["c1"].max_concurrency = 6
+    w.campaigns.rows["c1"].pacing_ratio = 3
+    await w.seed()
+    loop, _ = loop_for(w, partner_cap=1000, line_capacity=1000)
+    await run(loop)
+    assert await w.attempts.count_in_flight(campaign_id="c1") == 18
+    capped = World(recipients=40)
+    capped.campaigns.rows["c1"].max_concurrency = 6
+    capped.campaigns.rows["c1"].pacing_ratio = 3
+    await capped.seed()
+    loop, _ = loop_for(capped, partner_cap=10, line_capacity=1000)
+    await run(loop)
+    assert await capped.attempts.count_in_flight(campaign_id="c1") == 10
+
+
+async def test_default_pacing_ratio_is_one_and_the_call_cap_reaches_the_dial_provider():
+    w = World(recipients=3)
+    w.campaigns.rows["c1"].max_call_seconds = 120
+    await w.seed()
+    assert w.campaigns.rows["c1"].pacing_ratio == 1
+    loop, _ = loop_for(w, partner_cap=1000, line_capacity=1000)
+    await run(loop)
+    assert w.trunk.max_call_seconds == [120, 120, 120]
