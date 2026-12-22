@@ -7,11 +7,20 @@ nobody can audit.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Protocol
 
 from voiceai.common.datetime_utils import ensure_aware_utc
-from voiceai.database.repository import BaseRepository
+from voiceai.database.repository import BaseRepository, walk_pages
 from voiceai.modules.executions.models import Execution, ExecutionStatus
+
+
+class IndexBootstrap(Protocol):
+    """Whatever creates this repository's indexes (see `indexes.ExecutionIndexes`)."""
+
+    async def ensure(self) -> None:
+        """Create the indexes if they are missing."""
+        ...
 
 
 class ExecutionRepository:
@@ -19,10 +28,12 @@ class ExecutionRepository:
 
     Args:
         repository: The `BaseRepository[Execution]` over the executions collection.
+        indexes: Creates the indexes the reference lookup needs; `None` where there is no server (tests, dev).
     """
 
-    def __init__(self, repository: BaseRepository[Execution]) -> None:
+    def __init__(self, repository: BaseRepository[Execution], indexes: IndexBootstrap | None = None) -> None:
         self._repo = repository
+        self._indexes = indexes
 
     async def create(self, execution: Execution) -> Execution:
         """Persist a new execution and return the stored copy."""
@@ -57,7 +68,7 @@ class ExecutionRepository:
         agent_id: str | None = None,
         batch_id: str | None = None,
         status: str | None = None,
-        external_ref: str | None = None,
+        external_refs: Sequence[str] | None = None,
     ) -> list[Execution]:
         """Return the tenant's executions, newest first, filtered.
 
@@ -69,13 +80,15 @@ class ExecutionRepository:
             agent_id: Keep only calls placed for this agent.
             batch_id: Keep only calls belonging to this batch.
             status: Keep only calls in this status.
-            external_ref: Keep only the call placed for this campaign attempt id.
+            external_refs: Keep only calls placed for these campaign attempt ids. This path asks the
+                database for exactly those rows (indexed, tenant-stamped) instead of reading every
+                execution; the unfiltered path below is unchanged.
 
         Returns:
             Matching executions, newest first.
         """
         found: list[Execution] = []
-        for row in await self._repo.raw_documents():
+        for row in await self._rows(external_refs):
             record = as_execution(row)
             if record is None:
                 continue
@@ -85,11 +98,28 @@ class ExecutionRepository:
                 continue
             if status is not None and record.status.value != status:
                 continue
-            if external_ref is not None and record.external_ref != external_ref:
-                continue
             found.append(record)
         found.sort(key=lambda item: ensure_aware_utc(item.started_at), reverse=True)
         return found
+
+    async def _rows(self, external_refs: Sequence[str] | None) -> Sequence[Any]:
+        """Every tenant row, or - when attempt ids are given - only the rows carrying one of them.
+
+        A call placed for a campaign attempt is always saved in the typed shape (`external_ref` did not
+        exist before it), so the typed, filtered read cannot miss one the way it would miss a legacy row.
+        """
+        if external_refs is None:
+            return await self._repo.raw_documents()
+        if self._indexes is not None:
+            await self._indexes.ensure()
+        rows: list[Any] = []
+        seen: set[str] = set()
+        for ref in dict.fromkeys(external_refs):
+            async for record in walk_pages(self._repo, {"external_ref": ref}):
+                if record.id and record.id not in seen:
+                    seen.add(record.id)
+                    rows.append(record.model_dump())  # back through `as_execution` for one date normalisation
+        return rows
 
     async def restore(self, item_id: str, payload: dict[str, Any]) -> bool:
         """Write one row in place unless it exists (backfill only).

@@ -34,6 +34,9 @@ DEFAULT_TO_NUMBER: Final[str] = "+910000000000"
 READ_SCOPE: Final[str] = "platform:read"
 WRITE_SCOPE: Final[str] = "platform:write"
 
+#: Most campaign attempt ids one list request may ask about (one call history page).
+MAX_EXTERNAL_REFS: Final[int] = 50
+
 # --- Log templates (%-style: the logger formats them only when the record is emitted) ---
 #: `to_number` is PII and `variables` is customer content — ids only, never payloads.
 LOG_SIMULATED: Final[str] = "Simulated call %s completed in %ss"

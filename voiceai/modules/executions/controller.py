@@ -8,7 +8,7 @@ fails the suite rather than shipping.
 from typing import Annotated
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from starlette.responses import JSONResponse
 
 from voiceai.common.responses import success_response
@@ -49,7 +49,7 @@ async def list_executions(
     agent_id: str | None = None,
     batch_id: str | None = None,
     status: str | None = None,
-    external_ref: str | None = None,
+    external_ref: Annotated[list[str] | None, Query(max_length=C.MAX_EXTERNAL_REFS)] = None,
 ) -> JSONResponse:
     """List this tenant's call records, newest first, filtered.
 
@@ -60,13 +60,13 @@ async def list_executions(
         agent_id: Optional filter, calls placed for this agent.
         batch_id: Optional filter, calls belonging to this batch.
         status: Optional filter, calls in this status.
-        external_ref: Optional filter, the call placed for this campaign attempt id.
+        external_ref: Optional, repeatable filter: the calls placed for these campaign attempt ids.
 
     Returns:
         The enveloped list of matching executions.
     """
     await _require_scope(request, auth, C.READ_SCOPE)
-    records = await service.list_all(agent_id=agent_id, batch_id=batch_id, status=status, external_ref=external_ref)
+    records = await service.list_all(agent_id=agent_id, batch_id=batch_id, status=status, external_refs=external_ref)
     listed = [ExecutionResponse.from_model(record) for record in records]
     return success_response(ExecutionListResponse(executions=listed))
 
