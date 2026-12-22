@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import re
 from typing import Any
 
 from dotenv import load_dotenv
@@ -19,6 +20,23 @@ def _first_present(*values: Any) -> Any:
         if value is not None and value != "":
             return value
     return None
+
+
+_EXTERNAL_REF = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_MAX_CALL_SECONDS = re.compile(r"^[0-9]{1,5}$")
+
+
+def parse_call_parameters(raw: Any) -> dict[str, str]:  # why: the start event is an untrusted open dict
+    """Keep only the two values the relay may pass (`customParameters`), each validated; drop the rest."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    ref, cap = raw.get("external_ref"), raw.get("max_call_duration_seconds")
+    if isinstance(ref, str) and _EXTERNAL_REF.match(ref):
+        out["external_ref"] = ref
+    if isinstance(cap, str) and _MAX_CALL_SECONDS.match(cap):
+        out["max_call_duration_seconds"] = cap
+    return out
 
 
 class TalkoInputHandler(TwilioInputHandler):
@@ -44,6 +62,7 @@ class TalkoInputHandler(TwilioInputHandler):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.io_provider = "talko"
+        self.call_parameters: dict[str, str] = {}
 
     async def call_start(self, packet: dict) -> None:
         """Start the handler listen loop for a call."""
@@ -70,6 +89,7 @@ class TalkoInputHandler(TwilioInputHandler):
             packet.get("stream_id") if isinstance(packet, dict) else None,
             self.stream_sid,
         )
+        self.call_parameters = parse_call_parameters(start.get("customParameters")) or self.call_parameters
         if self.stream_sid is None:
             logger.warning(f"talko receiver got start without stream id: {str(packet)[:300]!r}")
 

@@ -310,6 +310,11 @@ def _summarize_latency(latency_dict: Any) -> LatencyBreakdown | None:
     )
 
 
+def _clean_id(value: Any, limit: int) -> str | None:
+    """A non-empty string id within `limit`, else None (the session may hold anything legacy)."""
+    return value if isinstance(value, str) and 0 < len(value) <= limit else None
+
+
 async def record_engine_execution(
     store: ExecutionStore | None,
     *,
@@ -358,6 +363,8 @@ async def record_engine_execution(
             transcript=history_to_transcript(messages),
             extracted_data=merge_extracted_data(task_outputs),
             hangup_code=hangup_code,
+            external_ref=_clean_id(output.get("external_ref"), 64),
+            call_sid=_clean_id(output.get("call_sid"), 128),
             latency=latency,
             ended_at=ended_at or utc_now(),
         )

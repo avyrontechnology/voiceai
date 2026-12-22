@@ -73,6 +73,8 @@ class ExecutionResponse(BaseModel):
     extracted_data: dict[str, Any] = Field(default_factory=dict)
     latency: LatencyBreakdown | None = None
     hangup_code: str | None = None
+    external_ref: str | None = None
+    call_sid: str | None = None
     started_at: datetime
     ended_at: datetime | None = None
     duration_s: float = 0
@@ -101,6 +103,8 @@ class ExecutionResponse(BaseModel):
             extracted_data=record.extracted_data,
             latency=record.latency,
             hangup_code=record.hangup_code,
+            external_ref=record.external_ref,
+            call_sid=record.call_sid,
             started_at=record.started_at,
             ended_at=record.ended_at,
             duration_s=record.duration_s,

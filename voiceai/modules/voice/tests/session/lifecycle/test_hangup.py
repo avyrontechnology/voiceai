@@ -459,3 +459,23 @@ def test_campaign_call_cap_overrides_the_agent_cap_and_bad_values_fall_back():
     for bad in (0, -5, True, "90", None):
         assert hangup._max_call_duration_s(agent, {"recipient_data": {"max_call_duration_seconds": bad}}) == 600.0
     assert hangup._max_call_duration_s(agent, None) == 600.0
+
+
+def test_start_event_cap_is_a_string_and_wins_over_the_web_context_and_agent():
+    agent = {"task_config": {"call_terminate": 600}}
+    web = {"recipient_data": {"max_call_duration_seconds": 300}}
+    assert hangup._max_call_duration_s(agent, web, {"max_call_duration_seconds": "45"}) == 45.0
+    assert hangup._max_call_duration_s(agent, web, {}) == 300.0
+    for bad in ("0", "-5", "abc", "", None, 7):
+        assert hangup._max_call_duration_s(agent, None, {"max_call_duration_seconds": bad}) == 600.0
+
+
+def test_start_parameters_come_from_the_input_handler_and_tolerate_its_absence():
+    class _Handler:
+        call_parameters = {"max_call_duration_seconds": "30"}
+
+    class _Session:
+        tools = {"input": _Handler()}
+
+    assert hangup._start_parameters(_Session()) == {"max_call_duration_seconds": "30"}
+    assert hangup._start_parameters(object()) is None
