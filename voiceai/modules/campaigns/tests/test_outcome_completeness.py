@@ -130,3 +130,13 @@ async def test_timed_out_dial_is_asked_about_until_the_deadline_then_dropped():
     asked.clear()
     await proc.reconcile(_Src())
     assert asked == []  # past the deadline it is no longer chased
+
+
+async def test_reconcile_handles_naive_datetimes_as_mongo_returns_them():
+    w = World(1)
+    attempt, rid, proc, _ = await dialed(w)
+    row = w.attempts.rows[attempt.attempt_id]
+    w.clock.advance((C.GIVE_UP_AFTER_MINUTES + 1) * 60)
+    row.started_at = row.started_at.replace(tzinfo=None)
+    await proc.reconcile(None)
+    assert w.attempts.rows[attempt.attempt_id].state == AS.UNKNOWN
