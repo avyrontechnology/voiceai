@@ -53,6 +53,30 @@ class LeadListsRepository:
         lead.id = lead.lead_id
         return await self._leads.insert(lead)
 
+    async def get_lead(self, lead_list_id: str, lead_id: str) -> CampaignLead | None:
+        """One active lead, only when it belongs to `lead_list_id`."""
+        lead = await self._leads.get(lead_id)
+        return lead if lead is not None and lead.lead_list_id == lead_list_id else None
+
+    async def find_lead_by_phone(self, lead_list_id: str, phone: str) -> CampaignLead | None:
+        """The list's active lead dialled at exactly `phone`, if any."""
+        page = await self._leads.list_where(
+            {C.LEAD_LIST_ID_FIELD: lead_list_id, C.PHONE_FIELD: phone}, PaginationParams(page=1, page_size=1)
+        )
+        return page.items[0] if page.items else None
+
+    async def update_lead(self, lead: CampaignLead) -> CampaignLead:
+        """Persist an edited lead."""
+        return await self._leads.update(lead)
+
+    async def delete_lead(self, lead_id: str, *, user_id: str | None = None) -> bool:
+        """Soft-delete one lead."""
+        return await self._leads.soft_delete(lead_id, user_id=user_id)
+
+    async def update_lead_list(self, lead_list: LeadList) -> LeadList:
+        """Persist a list header change (the denormalised count)."""
+        return await self._lists.update(lead_list)
+
     async def list_leads(self, lead_list_id: str, params: PaginationParams) -> Page[CampaignLead]:
         """Page one list's leads, oldest first."""
         return await self._leads.list_where({C.LEAD_LIST_ID_FIELD: lead_list_id}, params)

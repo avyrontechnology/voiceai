@@ -19,10 +19,11 @@ from typing import Any
 from voiceai.common.logger import get_logger
 from voiceai.common.pagination import Page, PaginationParams
 from voiceai.modules.lead_lists import constants as C
-from voiceai.modules.lead_lists.errors import LeadListInvalidError
+from voiceai.modules.lead_lists.errors import LeadListConflictError, LeadListInvalidError, LeadNotFoundError
 from voiceai.modules.lead_lists.exceptions import ensure_lead_list_found
 from voiceai.modules.lead_lists.models import CampaignLead, LeadList
 from voiceai.modules.lead_lists.repository import LeadListsRepository
+from voiceai.modules.lead_lists.schemas import LeadCreate, LeadUpdate
 from voiceai.modules.lead_lists.static_methods import mapping_targets_phone, parsed_rows_from_csv
 from voiceai.modules.lead_lists.utils import new_campaign_lead, new_lead_list
 
@@ -140,6 +141,82 @@ class LeadListsService:
         """
         await self.get_lead_list(list_id)
         return await self._repository.list_leads(list_id, params)
+
+    @staticmethod
+    def _clean_phone(raw: str) -> str:
+        phone = raw.strip()
+        if sum(ch.isdigit() for ch in phone) < C.MIN_PHONE_DIGITS:
+            raise LeadListInvalidError(C.LEAD_PHONE_INVALID_MESSAGE)
+        return phone
+
+    @staticmethod
+    def _clean_fields(fields: dict[str, str]) -> dict[str, str]:
+        cleaned: dict[str, str] = {}
+        for key, value in fields.items():
+            key, value = key.strip(), value.strip()
+            if not key or len(key) > C.MAX_FIELD_KEY_LENGTH or len(value) > C.MAX_FIELD_VALUE_LENGTH:
+                raise LeadListInvalidError(C.LEAD_FIELDS_INVALID_MESSAGE)
+            if value:  # a blank value is "no field", exactly as a blank CSV cell is
+                cleaned[key] = value
+        if len(cleaned) > C.MAX_CUSTOM_FIELDS:
+            raise LeadListInvalidError(C.LEAD_FIELDS_INVALID_MESSAGE)
+        return cleaned
+
+    async def add_lead(self, list_id: str, body: LeadCreate, user_id: str | None) -> CampaignLead:
+        """Add one lead by hand; a phone already in the list is a 409 (spec 0095)."""
+        lead_list = await self.get_lead_list(list_id)
+        phone = self._clean_phone(body.phone)
+        if await self._repository.find_lead_by_phone(list_id, phone) is not None:
+            raise LeadListConflictError(C.LEAD_PHONE_DUPLICATE_MESSAGE)
+        lead = new_campaign_lead(
+            list_id,
+            {
+                "phone": phone,
+                "name": (body.name or "").strip() or None,
+                "custom_fields": self._clean_fields(body.custom_fields),
+            },
+        )
+        lead.created_by = user_id
+        stored = await self._repository.save_lead(lead)
+        lead_list.lead_count += 1
+        lead_list.updated_by = user_id
+        await self._repository.update_lead_list(lead_list)
+        return stored
+
+    async def update_lead(self, list_id: str, lead_id: str, body: LeadUpdate, user_id: str | None) -> CampaignLead:
+        """Edit one lead's phone, name and/or custom fields (spec 0095).
+
+        Raises:
+            LeadNotFoundError: Unknown lead, or one that belongs to another list.
+            LeadListConflictError: The new phone is already another lead's in this list.
+        """
+        await self.get_lead_list(list_id)
+        lead = await self._repository.get_lead(list_id, lead_id)
+        if lead is None:
+            raise LeadNotFoundError(C.LEAD_UNKNOWN_MESSAGE)
+        sent = body.model_fields_set
+        if "phone" in sent and body.phone is not None:
+            phone = self._clean_phone(body.phone)
+            other = await self._repository.find_lead_by_phone(list_id, phone)
+            if other is not None and other.lead_id != lead.lead_id:
+                raise LeadListConflictError(C.LEAD_PHONE_DUPLICATE_MESSAGE)
+            lead.phone = phone
+        if "name" in sent:
+            lead.name = (body.name or "").strip() or None
+        if "custom_fields" in sent and body.custom_fields is not None:
+            lead.custom_fields = self._clean_fields(body.custom_fields)
+        lead.updated_by = user_id
+        return await self._repository.update_lead(lead)
+
+    async def delete_lead(self, list_id: str, lead_id: str, user_id: str | None) -> None:
+        """Soft-delete one lead and keep the list's count honest (spec 0095)."""
+        lead_list = await self.get_lead_list(list_id)
+        if await self._repository.get_lead(list_id, lead_id) is None:
+            raise LeadNotFoundError(C.LEAD_UNKNOWN_MESSAGE)
+        await self._repository.delete_lead(lead_id, user_id=user_id)
+        lead_list.lead_count = max(0, lead_list.lead_count - 1)
+        lead_list.updated_by = user_id
+        await self._repository.update_lead_list(lead_list)
 
     async def materialize_entries(self, lead_list_ids: list[str]) -> list[dict[str, Any]]:
         """Flatten every lead of the given lists into dial-entry dicts, deduped by phone.
