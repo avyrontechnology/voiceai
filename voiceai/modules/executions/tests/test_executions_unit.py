@@ -270,3 +270,28 @@ def utc_minus() -> datetime:
     from voiceai.common.datetime_utils import utc_now
 
     return utc_now() - timedelta(seconds=5)
+
+class _SaveStore:
+    def __init__(self):
+        self.saved = []
+
+    async def save_execution(self, execution):
+        self.saved.append(execution)
+
+
+async def test_engine_execution_keeps_the_attempt_ref_and_carrier_call_sid():
+    from voiceai.modules.executions.runner import record_engine_execution
+
+    store = _SaveStore()
+    saved = await record_engine_execution(
+        store, agent_id="a1", output={"messages": [], "external_ref": "att-1", "call_sid": "cs-1"}
+    )
+    assert (saved.external_ref, saved.call_sid) == ("att-1", "cs-1") and store.saved == [saved]
+
+
+async def test_engine_execution_without_or_with_bad_ids_stores_none():
+    from voiceai.modules.executions.runner import record_engine_execution
+
+    for output in ({}, {"external_ref": 7, "call_sid": ""}, {"external_ref": "x" * 65, "call_sid": "y" * 129}):
+        saved = await record_engine_execution(_SaveStore(), agent_id="a1", output=output)
+        assert (saved.external_ref, saved.call_sid) == (None, None)

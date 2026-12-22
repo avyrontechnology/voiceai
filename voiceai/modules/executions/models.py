@@ -93,6 +93,8 @@ class Execution(BaseFields):
         extracted_data: Structured fields pulled out of the call.
         latency: Per-stage timings.
         hangup_code: The carrier's hangup code.
+        external_ref: The campaign attempt id this call was placed for, when it was.
+        call_sid: The carrier's call id, when the session saw one.
         duration_s: Wall-clock length of the call.
     """
 
@@ -108,6 +110,8 @@ class Execution(BaseFields):
     extracted_data: dict[str, Any] = Field(default_factory=dict)
     latency: LatencyBreakdown | None = None
     hangup_code: str | None = None
+    external_ref: str | None = Field(default=None, max_length=64)
+    call_sid: str | None = Field(default=None, max_length=128)
     started_at: datetime = Field(default_factory=utc_now)
     ended_at: datetime | None = None
     duration_s: float = 0

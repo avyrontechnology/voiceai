@@ -252,6 +252,16 @@ class TeardownSnapshot:
     summarized_data: Any  # why: summarization result, absent on other tasks
     webhook_response: Any  # why: webhook result, absent on other tasks
 
+    # --- campaign link (carried from the telephony start event) ---
+    external_ref: Any = None  # why: str from the relay's customParameters, or None
+
+
+def call_parameter(session: Any, key: str) -> Any:  # why: the input handler is a duck-typed legacy object
+    """One value the telephony relay passed in its start event, or None when there is none."""
+    handler = (getattr(session, "tools", None) or {}).get("input")
+    params = getattr(handler, "call_parameters", None)
+    return params.get(key) if isinstance(params, dict) else None
+
 
 def _empty_conversation_fields() -> dict[str, Any]:
     """Placeholder conversation fields for a followup-task snapshot.
@@ -493,6 +503,7 @@ def _capture_conversation_fields(session: ReportSession, has_asr_tts: bool, has_
     fields["transcriber_error_events"] = session.transcriber_error_events
     fields["blocked_audio_events"] = session.blocked_audio_events
     fields["call_sid"] = session.call_sid
+    fields["external_ref"] = call_parameter(session, "external_ref")
     fields["stream_sid"] = session.stream_sid
     fields["transcriber_duration"] = session.transcriber_duration
     fields["ended_by_assistant"] = session.ended_by_assistant
@@ -669,6 +680,7 @@ def _build_output_block(snap: TeardownSnapshot, user_bot_latencies: list[dict[st
         "asr_lid_events": snap.asr_lid_events,
         "language_switch_events": list(snap.language_switch_events),
         "call_sid": snap.call_sid,
+        "external_ref": snap.external_ref,
         "stream_sid": snap.stream_sid,
         "transcriber_duration": snap.transcriber_duration,
         "synthesizer_characters": snap.synthesized_characters,

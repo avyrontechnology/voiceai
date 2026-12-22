@@ -499,17 +499,30 @@ async def process_call_hangup(self: LifecycleSession) -> None:
     return
 
 
-def _campaign_call_cap_s(context_data: Any) -> float | None:  # why: Talko context is an open dict
-    """Per-call cap a campaign sent through Talko (`recipient_data.max_call_duration_seconds`), or None."""
+def _start_parameters(session: Any) -> Any:  # why: the input handler is a duck-typed legacy object
+    """The relay's start-event parameters held by the session's input handler, or None."""
+    handler = (getattr(session, "tools", None) or {}).get("input")
+    return getattr(handler, "call_parameters", None)
+
+
+def _campaign_call_cap_s(context_data: Any, call_parameters: Any = None) -> float | None:  # why: open dicts
+    """Per-call cap a campaign sent through Talko, or None.
+
+    Telephony legs carry it as a string in the relay's start-event parameters; web legs as a number in the
+    init context (`recipient_data.max_call_duration_seconds`). The start-event value wins.
+    """
+    params = call_parameters.get("max_call_duration_seconds") if isinstance(call_parameters, dict) else None
+    if isinstance(params, str) and params.isdigit() and int(params) > 0:
+        return float(int(params))
     data = (context_data or {}).get("recipient_data") if isinstance(context_data, dict) else None
     raw = data.get("max_call_duration_seconds") if isinstance(data, dict) else None
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
-        return None
-    return float(raw)
+    if not isinstance(raw, bool) and isinstance(raw, (int, float)) and raw > 0:
+        return float(raw)
+    return None
 
 
 def _max_call_duration_s(
-    task_config: Any, context_data: Any = None
+    task_config: Any, context_data: Any = None, call_parameters: Any = None
 ) -> float | None:  # why: legacy task config is an open dict
     """Read the max-call-duration cap in seconds, or None when unset/disabled (spec 0042 Slice B).
 
@@ -525,7 +538,7 @@ def _max_call_duration_s(
     Returns:
         The positive cap in seconds, or None when no cap applies.
     """
-    campaign_cap = _campaign_call_cap_s(context_data)
+    campaign_cap = _campaign_call_cap_s(context_data, call_parameters)
     if campaign_cap is not None:
         return campaign_cap  # a campaign's own limit overrides the agent's default
     inner = (task_config or {}).get("task_config", {}) if isinstance(task_config, dict) else {}
@@ -553,7 +566,9 @@ async def check_for_completion(self: LifecycleSession) -> None:
         # None → skip, never crash the watchdog); the web arm keeps its legacy
         # timeout teardown, the telephony arm hangs up with goodbye (the same
         # _hangup_after_goodbye path the inactivity hangup already uses there).
-        max_call_duration_s = _max_call_duration_s(self.task_config, getattr(self, "context_data", None))
+        max_call_duration_s = _max_call_duration_s(
+            self.task_config, getattr(self, "context_data", None), _start_parameters(self)
+        )
         if (
             self.is_web_based_call
             and max_call_duration_s is not None
