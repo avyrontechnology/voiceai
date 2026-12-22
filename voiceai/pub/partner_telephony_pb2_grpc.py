@@ -56,6 +56,11 @@ class PartnerTelephonyServiceStub(object):
                 request_serializer=partner__telephony__pb2.ListAiAgentDidsRequest.SerializeToString,
                 response_deserializer=partner__telephony__pb2.ListAiAgentDidsResponse.FromString,
                 _registered_method=True)
+        self.GetCallByRef = channel.unary_unary(
+                '/partner_telephony.PartnerTelephonyService/GetCallByRef',
+                request_serializer=partner__telephony__pb2.GetCallByRefRequest.SerializeToString,
+                response_deserializer=partner__telephony__pb2.GetCallByRefResponse.FromString,
+                _registered_method=True)
 
 
 class PartnerTelephonyServiceServicer(object):
@@ -86,6 +91,13 @@ class PartnerTelephonyServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetCallByRef(self, request, context):
+        """Read-only lookup of one call's result by the caller's own external_ref (outcome reconciliation).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_PartnerTelephonyServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -103,6 +115,11 @@ def add_PartnerTelephonyServiceServicer_to_server(servicer, server):
                     servicer.ListAiAgentDids,
                     request_deserializer=partner__telephony__pb2.ListAiAgentDidsRequest.FromString,
                     response_serializer=partner__telephony__pb2.ListAiAgentDidsResponse.SerializeToString,
+            ),
+            'GetCallByRef': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCallByRef,
+                    request_deserializer=partner__telephony__pb2.GetCallByRefRequest.FromString,
+                    response_serializer=partner__telephony__pb2.GetCallByRefResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -193,6 +210,33 @@ class PartnerTelephonyService(object):
             '/partner_telephony.PartnerTelephonyService/ListAiAgentDids',
             partner__telephony__pb2.ListAiAgentDidsRequest.SerializeToString,
             partner__telephony__pb2.ListAiAgentDidsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetCallByRef(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/partner_telephony.PartnerTelephonyService/GetCallByRef',
+            partner__telephony__pb2.GetCallByRefRequest.SerializeToString,
+            partner__telephony__pb2.GetCallByRefResponse.FromString,
             options,
             channel_credentials,
             insecure,

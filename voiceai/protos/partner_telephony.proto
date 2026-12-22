@@ -13,6 +13,8 @@ service PartnerTelephonyService {
     rpc PlaceCall (PlaceCallRequest) returns (PlaceCallResponse);
     rpc ListDids (ListDidsRequest) returns (ListDidsResponse);
     rpc ListAiAgentDids (ListAiAgentDidsRequest) returns (ListAiAgentDidsResponse);
+    // Read-only lookup of one call's result by the caller's own external_ref (outcome reconciliation).
+    rpc GetCallByRef (GetCallByRefRequest) returns (GetCallByRefResponse);
 }
 
 message PlaceCallRequest {
@@ -56,4 +58,22 @@ message ListAiAgentDidsRequest {
 message ListAiAgentDidsResponse {
     string message = 1;
     repeated DidItem dids = 2;
+}
+
+message GetCallByRefRequest {
+    string partner_id = 1;    // Tenant scope: only this partner's CDRs are searched.
+    string external_ref = 2;  // The value passed in PlaceCall.external_ref.
+}
+
+message GetCallByRefResponse {
+    bool found = 1;
+    // True only once the call reached a final state (answered or missed); otherwise the caller must keep waiting.
+    bool finished = 2;
+    string call_id = 3;
+    string call_status = 4;
+    int32 talk_time = 5;
+    int32 total_call_duration = 6;
+    string call_recording = 7;
+    string hangup_cause = 8;
+    string hangup_by = 9;
 }
