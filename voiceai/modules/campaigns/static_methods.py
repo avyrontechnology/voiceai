@@ -28,6 +28,8 @@ def action_target(action: str) -> tuple[frozenset[C.CampaignStatus], C.CampaignS
         "start": (frozenset({cs.DRAFT, cs.SCHEDULED}), cs.RUNNING),
         "pause": (frozenset({cs.RUNNING, cs.SCHEDULED}), cs.PAUSED),
         "resume": (frozenset({cs.PAUSED, cs.BLOCKED_NO_FUNDS}), cs.RUNNING),
+        "schedule": (frozenset({cs.DRAFT}), cs.SCHEDULED),
+        "unschedule": (frozenset({cs.SCHEDULED}), cs.DRAFT),
         "stop": (frozenset({cs.DRAFT, cs.SCHEDULED, cs.RUNNING, cs.PAUSED, cs.BLOCKED_NO_FUNDS}), cs.STOPPED),
     }
     return table[action]

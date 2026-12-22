@@ -12,6 +12,7 @@ from voiceai.modules.campaigns.core.cap import cap_zone, local_day
 from voiceai.modules.campaigns.core.ingest import bad_compliance_value, normalize_phone, parse_chunk
 from voiceai.modules.campaigns.core.outcomes import (
     OutcomeProcessor,
+    as_utc,
     classify,
     match_signature,
     outcome_detail,
@@ -116,8 +117,14 @@ class CampaignsService:
             raise CampaignConflictError(
                 "Illegal transition", details={"from": campaign.status.value, "to": target.value}
             )
-        if action == "start" and not any(await self._repo.recipients.count_by_status(campaign_id)):
+        if action in ("start", "schedule") and not any(await self._repo.recipients.count_by_status(campaign_id)):
             raise CampaignInvalidError("Campaign has no recipients")
+        if action == "schedule":
+            when = campaign.scheduled_at
+            if when is None:
+                raise CampaignInvalidError("Set a start time before scheduling")
+            if as_utc(when) <= self._clock.now():
+                raise CampaignInvalidError("The start time is in the past", details={"scheduled_at": when.isoformat()})
         if not await self._repo.campaigns.cas_status(campaign_id, campaign.status, target):
             raise CampaignConflictError("Campaign changed concurrently; retry")
         await self._repo.campaigns.add_event(campaign_id, user_id, campaign.status.value, target.value)
