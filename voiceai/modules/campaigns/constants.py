@@ -107,7 +107,10 @@ DEFAULT_CAP_TIMEZONE = "Asia/Kolkata"
 DAILY_CAP_HOLD = "daily_cap"
 MAX_NAME_LENGTH = 200
 UTF8_TAIL_BYTES = 3
-ACTIONS = ("start", "pause", "resume", "stop")
+ACTIONS = ("start", "pause", "resume", "stop", "schedule", "unschedule")
+#: Event labels written when a scheduled campaign is promoted by the worker.
+SCHEDULED_START_EVENT = "running"
+SCHEDULED_NO_FUNDS_EVENT = "paused:no_funds_at_schedule"
 NOT_FOUND_MESSAGE = "Campaign not found"
 DISABLED_MESSAGE = "Not found"
 UNAVAILABLE_MESSAGE = "Campaign storage is not available on this deployment yet"

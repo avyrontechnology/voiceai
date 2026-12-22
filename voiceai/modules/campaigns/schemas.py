@@ -44,6 +44,7 @@ class CampaignCreate(BaseModel):
     max_call_seconds: int | None = Field(default=None, ge=C.MIN_CALL_SECONDS, le=C.MAX_CALL_SECONDS_LIMIT)
     daily_call_cap: int | None = Field(default=None, ge=1, le=C.MAX_DAILY_CALL_CAP)
     cap_timezone: str = C.DEFAULT_CAP_TIMEZONE
+    scheduled_at: datetime | None = None
     purpose: Literal["promotional", "transactional", "service"] = "service"
     window_start: str | None = Field(default=None, pattern=C.HHMM_PATTERN)
     window_end: str | None = Field(default=None, pattern=C.HHMM_PATTERN)
@@ -56,6 +57,14 @@ class CampaignCreate(BaseModel):
             ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
             raise ValueError("unknown time zone") from exc
+        return value
+
+    @field_validator("scheduled_at")
+    @classmethod
+    def _schedule_has_a_zone(cls, value: datetime | None) -> datetime | None:
+        """A start time without a zone is ambiguous (the server is not in the caller's zone): refuse it."""
+        if value is not None and value.tzinfo is None:
+            raise ValueError("scheduled_at must include a time zone offset")
         return value
 
     @model_validator(mode="after")
@@ -89,6 +98,7 @@ class CampaignView(BaseModel):
     cap_timezone: str = C.DEFAULT_CAP_TIMEZONE
     #: Calls placed so far today; filled only for a campaign with a daily limit.
     daily_calls_today: int | None = None
+    scheduled_at: datetime | None = None
     purpose: str
     window_start: str | None
     window_end: str | None

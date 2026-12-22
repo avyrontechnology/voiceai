@@ -63,6 +63,14 @@ class MemoryCampaignStore:
         """Campaigns currently running."""
         return [c.model_copy(deep=True) for c in self.rows.values() if c.status == CampaignStatus.RUNNING]
 
+    async def list_due_scheduled(self, now: datetime) -> list[Campaign]:
+        """Scheduled campaigns whose time has come."""
+        return [
+            c.model_copy(deep=True)
+            for c in self.rows.values()
+            if c.status == CampaignStatus.SCHEDULED and c.scheduled_at is not None and _utc(c.scheduled_at) <= now
+        ]
+
     async def insert(self, campaign: Campaign) -> None:
         """Insert."""
         self.rows[campaign.campaign_id] = campaign

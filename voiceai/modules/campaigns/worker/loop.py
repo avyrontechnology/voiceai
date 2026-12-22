@@ -54,6 +54,16 @@ class WorkerLoop:
             self._claimers[campaign_id] = Claimer(self.owner, self.leases, self.recipients, self.clock, self.ids)
         return self._claimers[campaign_id]
 
+    async def _start_due_scheduled(self) -> None:
+        """Promote scheduled campaigns whose time has come. One compare-and-set per campaign, so replicas cannot
+        both start it. Too little wallet balance pauses it with a recorded reason instead of dialing into a block."""
+        for campaign in await self.campaigns.list_due_scheduled(self.clock.now()):
+            affordable = await self.dialer.billing.can_afford(campaign)
+            target = C.CampaignStatus.RUNNING if affordable else C.CampaignStatus.PAUSED
+            if await self.campaigns.cas_status(campaign.campaign_id, C.CampaignStatus.SCHEDULED, target):
+                label = C.SCHEDULED_START_EVENT if affordable else C.SCHEDULED_NO_FUNDS_EVENT
+                await self.campaigns.add_event(campaign.campaign_id, None, C.CampaignStatus.SCHEDULED.value, label)
+
     async def tick(self) -> int:
         """Run one pass; returns how many recipients were dispatched."""
         dispatched = 0
@@ -61,6 +71,7 @@ class WorkerLoop:
         await reap(self.recipients, self.dialer.attempts, self.clock)
         if self.outcomes is not None and self._ticks % C.OUTCOME_RECONCILE_EVERY_TICKS == 0:
             await self.outcomes.reconcile(self.outcome_source)
+        await self._start_due_scheduled()
         running = await self.campaigns.list_running()
         capacity = self.dialer.capacity
         allowance = await capacity.allocate(running, self.clock.now()) if capacity else {}

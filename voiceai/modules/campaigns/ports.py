@@ -71,6 +71,10 @@ class CampaignStore(Protocol):
         """Campaigns currently `running` (all tenants; worker use only)."""
         ...
 
+    async def list_due_scheduled(self, now: datetime) -> list[Campaign]:
+        """Campaigns `scheduled` whose start time has come (all tenants; worker use only)."""
+        ...
+
     async def insert(self, campaign: Campaign) -> None:
         """Insert."""
 

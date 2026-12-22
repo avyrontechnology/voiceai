@@ -9,7 +9,7 @@ R = RecipientStatus
 
 CAMPAIGN_TRANSITIONS: dict[CampaignStatus, frozenset[CampaignStatus]] = {
     C.DRAFT: frozenset({C.SCHEDULED, C.RUNNING, C.STOPPED}),
-    C.SCHEDULED: frozenset({C.RUNNING, C.PAUSED, C.STOPPED}),
+    C.SCHEDULED: frozenset({C.RUNNING, C.PAUSED, C.STOPPED, C.DRAFT}),
     C.RUNNING: frozenset({C.PAUSED, C.COMPLETED, C.STOPPED, C.BLOCKED_NO_FUNDS}),
     C.PAUSED: frozenset({C.RUNNING, C.STOPPED}),
     C.BLOCKED_NO_FUNDS: frozenset({C.RUNNING, C.PAUSED, C.STOPPED}),

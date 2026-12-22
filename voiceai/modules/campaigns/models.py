@@ -29,6 +29,8 @@ class Campaign(BaseFields):
     max_call_seconds: int | None = None
     #: Most calls placed per local day (None = no limit); the day starts at midnight in `cap_timezone`.
     daily_call_cap: int | None = None
+    #: When a scheduled campaign starts by itself (UTC); only used while status is `scheduled`.
+    scheduled_at: datetime | None = None
     cap_timezone: str = C.DEFAULT_CAP_TIMEZONE
     purpose: str = "service"
     window_start: str | None = None

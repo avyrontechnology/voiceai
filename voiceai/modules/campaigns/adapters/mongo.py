@@ -106,6 +106,14 @@ class MongoCampaignStore:
         cursor = self._c.find({"status": C.CampaignStatus.RUNNING.value, "is_active": True}).limit(MAX_LIST)
         return [_model(Campaign, d) async for d in cursor]
 
+    async def list_due_scheduled(self, now: datetime) -> list[Campaign]:
+        """Scheduled campaigns whose start time has come."""
+        await self._ix.ensure()
+        cursor = self._c.find(
+            {"status": C.CampaignStatus.SCHEDULED.value, "is_active": True, "scheduled_at": {"$lte": now}}
+        ).limit(MAX_LIST)
+        return [_model(Campaign, d) async for d in cursor]
+
     async def insert(self, campaign: Campaign) -> None:
         """Store a campaign."""
         await self._ix.ensure()
