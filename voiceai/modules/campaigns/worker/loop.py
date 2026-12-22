@@ -28,6 +28,7 @@ ACTIVE_STATUSES = (
     C.RecipientStatus.LEASED,
     C.RecipientStatus.DIALING,
     C.RecipientStatus.RETRY_WAIT,
+    C.RecipientStatus.AWAITING_OUTCOME,
 )
 
 

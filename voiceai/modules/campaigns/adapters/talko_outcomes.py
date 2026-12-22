@@ -7,13 +7,15 @@ still ringing, Talko down) is `None`, so the reconciler simply asks again next r
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
 import grpc
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
-from voiceai.modules.campaigns.core.outcomes import classify, outcome_detail
+from voiceai.modules.campaigns.core.outcomes import classify, normalize_status, outcome_detail
 from voiceai.modules.campaigns.models import Attempt
 from voiceai.modules.campaigns.ports import OutcomeReport
 
@@ -33,8 +35,23 @@ class CallLookupClient(Protocol):
 class TalkoOutcomeSource:
     """`OutcomeSource` over Talko's `GetCallByRef`."""
 
-    def __init__(self, client: CallLookupClient, timeout: float = LOOKUP_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        client: CallLookupClient,
+        timeout: float = LOOKUP_TIMEOUT_SECONDS,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         self._client, self._timeout = client, timeout
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def _stuck(self, attempt: Attempt, found: dict[str, Any]) -> OutcomeReport | None:
+        """A call still showing a pre-final status long after the dial will not finish: fail it, never redial."""
+        status = normalize_status(found.get("call_status"))
+        if status not in C.IN_PROGRESS_STATUSES or attempt.started_at is None:
+            return None
+        if self._clock() - attempt.started_at < timedelta(minutes=C.STUCK_AFTER_MINUTES):
+            return None
+        return OutcomeReport(C.AttemptState.FAILED, 0, {"raw_status": status, "hangup_cause": C.NO_OUTCOME_REASON})
 
     async def fetch(self, attempt: Attempt) -> OutcomeReport | None:
         """The final outcome for this attempt, or None when Talko cannot tell yet."""
@@ -47,8 +64,10 @@ class TalkoOutcomeSource:
         except (grpc.aio.AioRpcError, TimeoutError):
             logger.warning("talko call lookup failed", extra={"attempt_id": attempt.attempt_id})
             return None
-        if not found.get("found") or not found.get("finished"):
+        if not found.get("found"):
             return None
+        if not found.get("finished"):
+            return self._stuck(attempt, found)
         return classify(found.get("call_status"), found.get("talk_time"), outcome_detail(found))
 
 

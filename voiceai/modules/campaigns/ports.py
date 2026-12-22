@@ -164,8 +164,10 @@ class AttemptStore(Protocol):
     async def cas_billing(self, attempt_id: str, *, expected: BillingState, new: BillingState, **fields: Any) -> bool:
         """Compare-and-set the money state of an attempt."""
 
-    async def stale(self, state: AttemptState, before: datetime, limit: int) -> list[Attempt]:
-        """Attempts in `state` started before `before` (the reconciler's work list)."""
+    async def stale(
+        self, state: AttemptState, before: datetime, limit: int, after: datetime | None = None
+    ) -> list[Attempt]:
+        """Attempts in `state` started before `before` (and after `after`, when given): the reconciler's work list."""
 
     async def count_in_flight(
         self, *, campaign_id: str | None = None, partner_id: str | None = None, from_did: str | None = None

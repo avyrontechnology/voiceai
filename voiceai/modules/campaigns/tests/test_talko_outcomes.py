@@ -86,3 +86,27 @@ async def test_reconciler_resolves_a_stale_attempt_through_the_real_source_and_c
     await proc.reconcile(TalkoOutcomeSource(client))
     assert w.attempts.rows[attempt.attempt_id].state == C.AttemptState.ANSWERED
     assert wallet.calls == 1 and len(wallet.charges) == 1
+
+
+def _stuck_attempt(w: World, minutes_ago: int):
+    from datetime import timedelta
+
+    a = _attempt()
+    a.started_at = w.clock.now() - timedelta(minutes=minutes_ago)
+    return a
+
+
+@pytest.mark.parametrize("status", ["initiated", "in-progress", "connected", "not connected", "Ringing"])
+async def test_a_call_stuck_before_its_final_state_fails_after_the_wait_and_not_before(status):
+    w = World(0)
+    client = _Client({"found": True, "finished": False, "call_status": status})
+    source = TalkoOutcomeSource(client, clock=w.clock.now)
+    assert await source.fetch(_stuck_attempt(w, C.STUCK_AFTER_MINUTES - 1)) is None
+    report = await source.fetch(_stuck_attempt(w, C.STUCK_AFTER_MINUTES + 1))
+    assert report is not None and report.state == C.AttemptState.FAILED and report.talk_seconds == 0
+
+
+async def test_an_unfinished_call_with_an_unrecognized_status_is_never_failed():
+    w = World(0)
+    client = _Client({"found": True, "finished": False, "call_status": "something-new"})
+    assert await TalkoOutcomeSource(client, clock=w.clock.now).fetch(_stuck_attempt(w, 600)) is None

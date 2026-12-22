@@ -118,7 +118,25 @@ SIGNATURE_HEADER = "X-Talko-Signature"
 EVENT_ID_HEADER = "X-Talko-Event-Id"
 OUTCOME_TOLERANCE_SECONDS = 300
 OUTCOME_BODY_MAX_BYTES = 256 * 1024
-MISSED_STATUSES = frozenset({"missed", "no_answer", "noanswer", "busy", "not_answered"})
+#: Carrier status -> outcome. One row per status; anything not listed is a failed call. Keys are normalized
+#: (lower case, spaces and hyphens as `_`). A new carrier status is a new row, never a code change.
+STATUS_OUTCOMES = {
+    "missed": "missed",
+    "no_answer": "missed",
+    "noanswer": "missed",
+    "not_answered": "missed",
+    "busy": "missed",
+    "cancelled": "missed",
+    "canceled": "missed",
+    "failed": "failed",
+    "congestion": "failed",
+    "channel_unavailable": "failed",
+    "facility_rejected": "failed",
+}
+#: Statuses a call passes through before it is final. Seen this long after the dial, the call is given up on.
+IN_PROGRESS_STATUSES = frozenset({"initiated", "in_progress", "connected", "not_connected", "ringing"})
+STUCK_AFTER_MINUTES = 30
+NO_OUTCOME_REASON = "no_outcome"
 RECONCILE_AFTER_MINUTES = 15
 GIVE_UP_AFTER_MINUTES = 6 * 60
 CHARGE_RETRY_SECONDS = 60

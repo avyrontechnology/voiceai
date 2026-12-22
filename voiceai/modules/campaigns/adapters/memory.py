@@ -111,7 +111,11 @@ class MemoryRecipientStore:
         self._phones: set[tuple[str, str]] = set()
         self._counts: dict[tuple[str, int], dict[RecipientStatus, int]] = {}
         self._pending: dict[tuple[str, int], dict[str, None]] = {}
-        self._live: dict[RecipientStatus, dict[str, None]] = {RecipientStatus.LEASED: {}, RecipientStatus.DIALING: {}}
+        self._live: dict[RecipientStatus, dict[str, None]] = {
+            RecipientStatus.LEASED: {},
+            RecipientStatus.DIALING: {},
+            RecipientStatus.AWAITING_OUTCOME: {},
+        }
 
     def _track(self, row: Recipient, old: RecipientStatus | None, new: RecipientStatus) -> None:
         bucket = self._counts.setdefault((row.campaign_id, row.shard), {})
@@ -292,9 +296,15 @@ class MemoryAttemptStore:
             setattr(row, key, value)
         return True
 
-    async def stale(self, state: AttemptState, before: datetime, limit: int) -> list[Attempt]:
+    async def stale(
+        self, state: AttemptState, before: datetime, limit: int, after: datetime | None = None
+    ) -> list[Attempt]:
         """Stale."""
-        found = [a for a in self.rows.values() if a.state == state and a.started_at and a.started_at < before]
+        found = [
+            a
+            for a in self.rows.values()
+            if a.state == state and a.started_at and a.started_at < before and (after is None or a.started_at > after)
+        ]
         return found[:limit]
 
     async def summary(self, campaign_id: str) -> AttemptSummary:

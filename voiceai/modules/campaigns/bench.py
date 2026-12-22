@@ -125,11 +125,23 @@ async def run_rung(
         ticks += 1
         dispatched += moved
         if not moved:
-            clock.advance(C.DIAL_GRACE_SECONDS + C.LEASE_TTL_SECONDS + C.SHARD_LEASE_TTL_SECONDS + 1)
+            # The fake carrier never reports back, so let calls reach their give-up deadline too.
+            clock.advance(
+                C.DIAL_GRACE_SECONDS
+                + C.LEASE_TTL_SECONDS
+                + C.SHARD_LEASE_TTL_SECONDS
+                + C.GIVE_UP_AFTER_MINUTES * 60
+                + 1
+            )
             open_rows = await recipients.count_by_status("bench")
             if not any(
                 open_rows.get(x)
-                for x in (C.RecipientStatus.PENDING, C.RecipientStatus.LEASED, C.RecipientStatus.DIALING)
+                for x in (
+                    C.RecipientStatus.PENDING,
+                    C.RecipientStatus.LEASED,
+                    C.RecipientStatus.DIALING,
+                    C.RecipientStatus.AWAITING_OUTCOME,
+                )
             ):
                 break
     dial_s = time.perf_counter() - started
