@@ -40,6 +40,9 @@ class Principal:
     teams: list[str] = field(default_factory=list)
     #: Team id → role map from the user's memberships (spec 0040).
     team_roles: dict[str, str] = field(default_factory=dict)
+    #: Console-core partner UUID this principal belongs to (spec 0096). `tenant_id` is the engine tenant
+    #: translated from it when the tenant bridge is on; the raw UUID is kept here for console-core calls.
+    partner_id: str | None = None
     key_id: str | None = None
     key_name: str | None = None
     #: JWT id of the access token this principal was resolved from (`None` for legacy

@@ -152,6 +152,7 @@ class TestCaching:
             "user_id": "u-1",
             "tenant_id": "p-1",
             "role": "viewer",
+            "partner_id": "p-1",
             "auth_type": "session",
             "scopes": [],
             "key_id": None,
