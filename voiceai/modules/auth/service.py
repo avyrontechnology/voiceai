@@ -573,12 +573,16 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
 
         try:
             details = await get_talko_auth_service_client().get_user_details(principal.user_id)
-        except Exception:
-            details = {}
+        except Exception as exc:
+            # A console-core outage is not "no such user": answering 401 here signs the caller out.
+            raise DependencyUnavailableError("Account lookup is temporarily unavailable. Try again shortly.") from exc
         if not details or not details.get("email"):
             raise InvalidCredentialsError("Session required")
-        partner_id = details.get("partner_id") or principal.tenant_id
-        if partner_id != principal.tenant_id:
+        # `principal.partner_id` is the console partner UUID; `tenant_id` is the engine tenant translated from it
+        # (spec 0096) or, with the bridge off, the same raw UUID.
+        principal_partner = principal.partner_id or principal.tenant_id
+        partner_id = details.get("partner_id") or principal_partner
+        if partner_id != principal_partner:
             raise InvalidCredentialsError("Session required")
         role = (
             self._console_hierarchy_to_role(details.get("role_hierarchy_level"))
@@ -592,7 +596,7 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
             password_hash="",
             role=role,
             org_id=partner_id,
-            tenant_id=partner_id,
+            tenant_id=principal.tenant_id,
             partner_id=partner_id,
             disabled=False,
         )

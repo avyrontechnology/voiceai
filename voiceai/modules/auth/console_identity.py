@@ -104,11 +104,13 @@ class ConsolePrincipalResolver:
         cache: CredentialCacheClient | None = None,
         api_key_client: ApiKeyServiceClient | None = None,
         local_resolver: AuthService | None = None,
+        tenant_bridge: bool = False,
     ) -> None:
         self._auth_client = auth_client
         self._cache = cache
         self._api_key_client = api_key_client
         self._local = local_resolver
+        self._tenant_bridge = tenant_bridge
 
     async def resolve_request_identity(
         self, session_token: str | None, authorization: str | None, request_id: str
@@ -181,13 +183,25 @@ class ConsolePrincipalResolver:
             return None
         roles = await self._auth_client.get_user_roles(payload["user_id"])
         role = AuthService._console_hierarchy_to_role(roles.get("hierarchy") if roles else None)
+        partner_id = payload["partner_id"]
         return Principal(
             user_id=payload["user_id"],
             email=None,
-            tenant_id=payload["partner_id"],
+            tenant_id=await self._tenant_for(partner_id),
             role=role,
             auth_type="session",
+            partner_id=partner_id,
         )
+
+    async def _tenant_for(self, partner_id: str) -> str:
+        """Return the engine tenant for a console partner (spec 0096), or the raw id with the bridge off.
+
+        Engine data is keyed by tenant ObjectId hex, never by partner UUID; the `tenants` row whose slug is the
+        partner id is the link, and `AuthService.tenant_for_partner` creates it on first use (a new workspace).
+        """
+        if not self._tenant_bridge or self._local is None:
+            return partner_id
+        return await self._local.tenant_for_partner(partner_id)
 
     async def _api_key_principal(self, secret: str) -> Principal | None:
         if self._api_key_client is None:
@@ -217,6 +231,7 @@ class ConsolePrincipalResolver:
                 "user_id": principal.user_id,
                 "tenant_id": principal.tenant_id,
                 "role": principal.role,
+                "partner_id": principal.partner_id,
                 "auth_type": principal.auth_type,
                 "scopes": principal.scopes,
                 "key_id": principal.key_id,
@@ -234,6 +249,7 @@ class ConsolePrincipalResolver:
             auth_type=data.get("auth_type", "session"),
             scopes=data.get("scopes") or [],
             key_id=data.get("key_id"),
+            partner_id=data.get("partner_id"),
         )
 
 

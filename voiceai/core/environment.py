@@ -234,6 +234,11 @@ class Environment(BaseModel):
     #: Off by default so seeded/demo engine users keep working until they are migrated.
     #: ``TALKO_CENTRAL_LOGIN_STRICT`` in the environment.
     talko_central_login_strict: bool = False
+    #: spec 0096: when true, a console-core session token's partner UUID is translated to the engine tenant
+    #: (the `tenants` row whose slug is that partner id, created on first use) before any tenant-scoped check.
+    #: Off by default so deploying the code changes nothing until it is switched on.
+    #: ``CONSOLE_TENANT_BRIDGE`` in the environment.
+    console_tenant_bridge: bool = False
     #: talko's gRPC server (PlaceCall/ListDids/ListAiAgentDids) — the opposite
     #: direction from console_grpc_host above. Empty host disables this client.
     #: ``TALKO_GRPC_HOST`` in the environment.

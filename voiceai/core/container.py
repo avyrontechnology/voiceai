@@ -178,7 +178,7 @@ def _build_user_repo(auth_store: Any) -> Any:
     return MongoUserRepo(auth_store.user_repository)
 
 
-def _build_console_identity_resolver(redis_cache: Any, auth_service: Any) -> Any:
+def _build_console_identity_resolver(redis_cache: Any, auth_service: Any, environment: Any = None) -> Any:
     """Expose combined local + console-delegated credential -> (context, principal) resolution.
 
     What `ConsoleAuthMiddleware` (the sole identity middleware as of the
@@ -209,7 +209,11 @@ def _build_console_identity_resolver(redis_cache: Any, auth_service: Any) -> Any
     from voiceai.modules.auth.console_identity import ConsolePrincipalResolver
 
     resolver = ConsolePrincipalResolver(
-        get_talko_auth_service_client(), redis_cache, get_api_key_service_client(), auth_service
+        get_talko_auth_service_client(),
+        redis_cache,
+        get_api_key_service_client(),
+        auth_service,
+        tenant_bridge=bool(getattr(environment, "console_tenant_bridge", False)),
     )
     return resolver.resolve_request_identity
 
@@ -1339,7 +1343,7 @@ class VoiceAIContainer(containers.DeclarativeContainer):
     # Tenancy (spec 0020, M1b): ConsoleAuthMiddleware resolves callers through
     # this, never by importing a module — the container is the single
     # composition point.
-    console_identity_resolver = providers.Factory(_build_console_identity_resolver, redis_cache, auth_service)
+    console_identity_resolver = providers.Factory(_build_console_identity_resolver, redis_cache, auth_service, environment)
 
     # Health Module: readiness probes the Redis the app uses — the cache client, the
     # same singleton the auth store holds (spec 0053). `redis_client` above is the
