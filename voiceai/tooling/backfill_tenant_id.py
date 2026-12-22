@@ -119,6 +119,7 @@ DEFAULT_STAMPED_COLLECTIONS: Final[tuple[str, ...]] = (
     "campaign_events",
     "campaign_uploads",
     "campaign_counters",
+    "campaign_daily_counts",
     "dnc_entries",
     # widget module (spec 0038 Phase E): rows are stamped from the request
     # tenant at write time (tenant-scoped admin view), no legacy rows —

@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from voiceai.modules.campaigns import constants as C
 
@@ -40,9 +42,21 @@ class CampaignCreate(BaseModel):
     )
     pacing_ratio: int = Field(default=C.DEFAULT_PACING_RATIO, ge=1, le=C.MAX_PACING_RATIO)
     max_call_seconds: int | None = Field(default=None, ge=C.MIN_CALL_SECONDS, le=C.MAX_CALL_SECONDS_LIMIT)
+    daily_call_cap: int | None = Field(default=None, ge=1, le=C.MAX_DAILY_CALL_CAP)
+    cap_timezone: str = C.DEFAULT_CAP_TIMEZONE
     purpose: Literal["promotional", "transactional", "service"] = "service"
     window_start: str | None = Field(default=None, pattern=C.HHMM_PATTERN)
     window_end: str | None = Field(default=None, pattern=C.HHMM_PATTERN)
+
+    @field_validator("cap_timezone")
+    @classmethod
+    def _cap_timezone_is_real(cls, value: str) -> str:
+        """A zone name the server knows; a typo must fail loudly, not silently reset at the wrong midnight."""
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+            raise ValueError("unknown time zone") from exc
+        return value
 
     @model_validator(mode="after")
     def _window_is_a_forward_pair(self) -> CampaignCreate:
@@ -71,6 +85,10 @@ class CampaignView(BaseModel):
     retry_max_delay_seconds: int
     pacing_ratio: int = C.DEFAULT_PACING_RATIO
     max_call_seconds: int | None = None
+    daily_call_cap: int | None = None
+    cap_timezone: str = C.DEFAULT_CAP_TIMEZONE
+    #: Calls placed so far today; filled only for a campaign with a daily limit.
+    daily_calls_today: int | None = None
     purpose: str
     window_start: str | None
     window_end: str | None

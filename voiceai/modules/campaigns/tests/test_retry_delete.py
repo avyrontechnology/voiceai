@@ -102,3 +102,14 @@ async def test_live_campaign_cannot_be_archived_and_foreign_id_is_404() -> None:
     await fake.service._repo.campaigns.cas_status(cid, CS.DRAFT, CS.RUNNING)
     assert (await c.post(f"{P}/{cid}/archive")).status_code == 409
     assert (await c.post(f"{P}/nope/archive")).status_code == 404
+
+
+async def test_retry_copy_keeps_the_daily_limit_and_its_zone() -> None:
+    c, fake = _client()
+    made = await c.post(
+        P, json={"name": "Diwali", "agent_id": "agent-1", "daily_call_cap": 120, "cap_timezone": "Asia/Dubai"}
+    )
+    cid = made.json()["data"]["campaign_id"]
+    await _seed(fake.service, cid)
+    new = (await c.post(f"{P}/{cid}/retry-failed")).json()["data"]
+    assert (new["daily_call_cap"], new["cap_timezone"]) == (120, "Asia/Dubai")

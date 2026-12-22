@@ -8,6 +8,7 @@ from typing import Any
 
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.core.cap import cap_zone, local_day
 from voiceai.modules.campaigns.core.ingest import bad_compliance_value, normalize_phone, parse_chunk
 from voiceai.modules.campaigns.core.outcomes import (
     OutcomeProcessor,
@@ -75,7 +76,15 @@ class CampaignsService:
         counts = {k.value: v for k, v in (await self._repo.recipients.count_by_status(campaign.campaign_id)).items()}
         pending = counts.get(C.RecipientStatus.PENDING.value, 0) + counts.get(C.RecipientStatus.LEASED.value, 0)
         eta = estimate_eta(pending, campaign.max_concurrency, AVG_ATTEMPT_SECONDS) if pending else None
-        return wire_campaign(campaign, counts, eta)
+        today = await self._daily_used(campaign)
+        return wire_campaign(campaign, counts, eta, today)
+
+    async def _daily_used(self, campaign: Campaign) -> int | None:
+        """Calls counted today for a campaign with a daily limit; None when it has none."""
+        if campaign.daily_call_cap is None or self._repo.daily is None:
+            return None
+        day = local_day(self._clock.now(), cap_zone(campaign.cap_timezone))
+        return await self._repo.daily.used(campaign.campaign_id, day)
 
     async def create(self, body: CampaignCreate, tenant_id: str, user_id: str | None) -> dict[str, Any]:
         """Create a draft campaign."""
@@ -172,6 +181,8 @@ class CampaignsService:
             retry_max_delay_seconds=source.retry_max_delay_seconds,
             pacing_ratio=source.pacing_ratio,
             max_call_seconds=source.max_call_seconds,
+            daily_call_cap=source.daily_call_cap,
+            cap_timezone=source.cap_timezone,
             purpose=source.purpose,  # type: ignore[arg-type]  # why: stored value came from the same Literal
             window_start=source.window_start,
             window_end=source.window_end,

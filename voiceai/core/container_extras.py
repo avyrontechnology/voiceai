@@ -40,6 +40,7 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
     from voiceai.modules.campaigns.adapters.memory import (
         MemoryAttemptStore,
         MemoryCampaignStore,
+        MemoryDailyCounter,
         MemoryDncStore,
         MemoryRecipientStore,
         MemoryUploadStore,
@@ -58,12 +59,14 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
                 MemoryAttemptStore(),
                 MemoryUploadStore(),
                 MemoryDncStore(),
+                MemoryDailyCounter(),
             )
         repo = _CAMPAIGN_MEMORY
     elif environment.db_backend == "mongo":
         from voiceai.modules.campaigns.adapters.mongo import (
             MongoAttemptStore,
             MongoCampaignStore,
+            MongoDailyCounter,
             MongoDncStore,
             MongoIndexes,
             MongoRecipientStore,
@@ -77,6 +80,7 @@ def build_campaigns_service(environment: Any, db_client: Any, auth_store: Any) -
             MongoAttemptStore(db_client, ix),
             MongoUploadStore(db_client, ix),
             MongoDncStore(db_client, ix),
+            MongoDailyCounter(db_client, ix),
         )
     else:
         gone: Any = UnavailableStore()

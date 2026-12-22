@@ -7,15 +7,17 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from voiceai.modules.campaigns import constants as C
+from voiceai.modules.campaigns.core.cap import cap_zone, local_day, next_day_start
 from voiceai.modules.campaigns.core.capacity import CircuitBreaker
 from voiceai.modules.campaigns.core.retry import Unit, park_for_retry, unit_random
-from voiceai.modules.campaigns.models import Attempt, Recipient
+from voiceai.modules.campaigns.models import Attempt, Campaign, Recipient
 from voiceai.modules.campaigns.ports import (
     AttemptStore,
     BillingPort,
     CampaignStore,
     Clock,
     CompliancePolicy,
+    DailyCounter,
     Decision,
     DialAccepted,
     DialProvider,
@@ -49,6 +51,7 @@ class Dialer:
     fault: FaultHook = _no_fault
     unit: Unit = unit_random
     capacity: Capacity | None = None
+    daily: DailyCounter | None = None
     breaker: CircuitBreaker = field(default_factory=CircuitBreaker)
 
     async def run_one(self, recipient: Recipient, token: str) -> str:
@@ -79,8 +82,14 @@ class Dialer:
             return await self._withheld(recipient, token, decision)
         if not self.breaker.allows(now):
             return await self._hold(recipient, token, self.breaker.retry_at(now), "held")
+        allowed, day = await self._take_daily_slot(campaign, now)  # `day` is set only when a slot was counted
+        if not allowed:
+            return await self._hold(
+                recipient, token, next_day_start(now, cap_zone(campaign.cap_timezone)), C.DAILY_CAP_HOLD
+            )
         ok_line, from_did = self.capacity.acquire_line(campaign) if self.capacity else (True, None)
         if not ok_line:
+            await self._give_back_slot(campaign, day)
             return await self._hold(recipient, token, now + timedelta(seconds=C.LINE_WAIT_SECONDS), "no_line")
         if self.capacity is None and campaign.from_numbers:
             from_did = campaign.from_numbers[recipient.shard % len(campaign.from_numbers)]
@@ -93,6 +102,7 @@ class Dialer:
             lease_until=grace,
             attempt_count=recipient.attempt_count + 1,
         ):
+            await self._give_back_slot(campaign, day)
             return "lost"
         await self.fault(STEP_DIALING)
         attempt = Attempt(
@@ -137,6 +147,7 @@ class Dialer:
                 call_id=result.call_id,
             )
             return "dialed"
+        await self._give_back_slot(campaign, day)  # the carrier refused: no call was placed, so it does not count
         if result.reason in C.RETRYABLE_REJECTIONS:
             await self.attempts.cas_state(
                 attempt.attempt_id,
@@ -166,6 +177,21 @@ class Dialer:
             disposition="rejected",
         )
         return "rejected"
+
+    async def _take_daily_slot(self, campaign: Campaign, now: datetime) -> tuple[bool, str | None]:
+        """Count this call against today's limit: `(True, day)` when counted, `(True, None)` when the campaign has
+        no limit, `(False, None)` when today is full. One atomic step, so workers cannot overshoot together."""
+        if campaign.daily_call_cap is None or self.daily is None:
+            return True, None
+        day = local_day(now, cap_zone(campaign.cap_timezone))
+        if await self.daily.take(campaign.campaign_id, day, campaign.daily_call_cap):
+            return True, day
+        return False, None
+
+    async def _give_back_slot(self, campaign: Campaign, day: str | None) -> None:
+        """Return a counted slot for a call that was never placed. An unknown dial result is never returned."""
+        if day and self.daily is not None:
+            await self.daily.give_back(campaign.campaign_id, day)
 
     async def _hold(self, recipient: Recipient, token: str, until: datetime, label: str) -> str:
         """Capacity said wait (trunk breaker open / no free line): back to pending, no attempt consumed."""

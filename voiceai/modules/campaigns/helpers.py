@@ -9,11 +9,14 @@ from voiceai.modules.campaigns.schemas import AttemptView, CampaignView, Recipie
 
 
 def wire_campaign(
-    campaign: Campaign, counts: dict[str, int] | None = None, eta: dict[str, float] | None = None
+    campaign: Campaign,
+    counts: dict[str, int] | None = None,
+    eta: dict[str, float] | None = None,
+    daily_calls_today: int | None = None,
 ) -> dict[str, Any]:  # why: wire payloads are JSON-shaped
     """Shape one campaign for a response."""
     view = CampaignView.model_validate(campaign)
-    view.counts, view.eta = counts or {}, eta
+    view.counts, view.eta, view.daily_calls_today = counts or {}, eta, daily_calls_today
     return view.model_dump(mode="json")
 
 
