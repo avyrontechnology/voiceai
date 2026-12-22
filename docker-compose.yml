@@ -16,12 +16,14 @@ services:
     # is under /api/v1; the voice websocket is WS /api/v1/chat/v1/{agent_id}.
     ports:
       - "5001:5001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     env_file:
       - .env
     # Liveness touches no dependency: an Atlas or Redis outage degrades
     # GET /api/v1/health/ready to 503, it never restarts a healthy process.
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:5001/api/v1/health/live || exit 1"]
+      test: [ "CMD-SHELL", "curl -f http://localhost:5001/api/v1/health/live || exit 1" ]
       interval: 30s
       timeout: 5s
       start_period: 40s
@@ -43,8 +45,8 @@ services:
   campaign-worker:
     build: .
     restart: on-failure
-    profiles: ["campaigns"]
-    command: ["python", "-m", "voiceai.modules.campaigns.worker"]
+    profiles: [ "campaigns" ]
+    command: [ "python", "-m", "voiceai.modules.campaigns.worker" ]
     env_file:
       - .env
     stop_grace_period: 30s
@@ -75,7 +77,7 @@ services:
         condition: service_started
     # The image healthcheck probes the app on 5001; this service listens on 8001.
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8001/docs || exit 1"]
+      test: [ "CMD-SHELL", "curl -f http://localhost:8001/docs || exit 1" ]
       interval: 30s
       timeout: 5s
       start_period: 20s
@@ -102,7 +104,7 @@ services:
       ngrok:
         condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8002/docs || exit 1"]
+      test: [ "CMD-SHELL", "curl -f http://localhost:8002/docs || exit 1" ]
       interval: 30s
       timeout: 5s
       start_period: 20s
@@ -126,7 +128,7 @@ services:
       voiceai-app:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8004/docs || exit 1"]
+      test: [ "CMD-SHELL", "curl -f http://localhost:8004/docs || exit 1" ]
       interval: 30s
       timeout: 5s
       start_period: 20s

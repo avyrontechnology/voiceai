@@ -557,13 +557,46 @@ class AuthService(AuthAdminMixin, AuthIdentityMixin):
         if principal.auth_type != "session" or not principal.user_id:
             raise InvalidCredentialsError("Session required")
         user = await self._users.get_by_id(principal.user_id)
-        if not user or user.disabled:
+        if user is not None:
+            if user.disabled:
+                raise InvalidCredentialsError("Session required")
+            if user.tenant_id is not None:
+                self._ensure_same_tenant(user.tenant_id, principal, "User")
+            else:
+                self._ensure_same_org(user.org_id, principal, "User")
+            return user, principal.effective_scopes()
+
+        # Console-core-only users (signed up directly via console-core /do_signup
+        # + OTP) have no local Mongo User document yet; resolve their identity
+        # live from console-core via gRPC instead of returning 401.
+        from voiceai.modules.auth.adapters.console_grpc import get_talko_auth_service_client
+
+        try:
+            details = await get_talko_auth_service_client().get_user_details(principal.user_id)
+        except Exception:
+            details = {}
+        if not details or not details.get("email"):
             raise InvalidCredentialsError("Session required")
-        if user.tenant_id is not None:
-            self._ensure_same_tenant(user.tenant_id, principal, "User")
-        else:
-            self._ensure_same_org(user.org_id, principal, "User")
-        return user, principal.effective_scopes()
+        partner_id = details.get("partner_id") or principal.tenant_id
+        if partner_id != principal.tenant_id:
+            raise InvalidCredentialsError("Session required")
+        role = (
+            self._console_hierarchy_to_role(details.get("role_hierarchy_level"))
+            if details.get("role_hierarchy_level") is not None
+            else principal.role
+        )
+        console_user = User(
+            user_id=str(details.get("user_id") or principal.user_id),
+            email=details["email"],
+            name=details.get("name") or None,
+            password_hash="",
+            role=role,
+            org_id=partner_id,
+            tenant_id=partner_id,
+            partner_id=partner_id,
+            disabled=False,
+        )
+        return console_user, principal.effective_scopes()
 
     async def get_partner_status(self, principal: Principal) -> dict:
         """Live console-core status/plan/feature flags for the caller's partner.
