@@ -7,9 +7,21 @@ import pytest
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.core.ingest import normalize_phone, parse_chunk, sanitize_variable
 from voiceai.modules.campaigns.core.scheduler import estimate_eta, shard_for
-from voiceai.modules.campaigns.core.states import TERMINAL_RECIPIENT, can_transition_campaign, can_transition_recipient
+from voiceai.modules.campaigns.core.states import (
+    CAMPAIGN_TRANSITIONS,
+    RECIPIENT_TRANSITIONS,
+    TERMINAL_RECIPIENT,
+)
 
 CS, RS = C.CampaignStatus, C.RecipientStatus
+
+
+def can_transition_campaign(current: C.CampaignStatus, target: C.CampaignStatus) -> bool:
+    return target in CAMPAIGN_TRANSITIONS[current]
+
+
+def can_transition_recipient(current: C.RecipientStatus, target: C.RecipientStatus) -> bool:
+    return target in RECIPIENT_TRANSITIONS[current]
 
 
 def test_campaign_transitions():

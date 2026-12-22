@@ -31,13 +31,3 @@ RECIPIENT_TRANSITIONS: dict[RecipientStatus, frozenset[RecipientStatus]] = {
 }
 
 TERMINAL_RECIPIENT = frozenset(s for s, nxt in RECIPIENT_TRANSITIONS.items() if not nxt)
-
-
-def can_transition_campaign(current: CampaignStatus, target: CampaignStatus) -> bool:
-    """True when `current -> target` is a legal campaign transition."""
-    return target in CAMPAIGN_TRANSITIONS[current]
-
-
-def can_transition_recipient(current: RecipientStatus, target: RecipientStatus) -> bool:
-    """True when `current -> target` is a legal recipient transition."""
-    return target in RECIPIENT_TRANSITIONS[current]

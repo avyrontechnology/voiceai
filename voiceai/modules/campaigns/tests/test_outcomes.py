@@ -11,7 +11,7 @@ import pytest
 
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.adapters.memory import FakeWallet
-from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor, classify, verify_signature
+from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor, OutcomeSecret, classify, match_signature
 from voiceai.modules.campaigns.ports import OutcomeReport
 from voiceai.modules.campaigns.tests.world import World
 
@@ -21,6 +21,11 @@ SECRET = "s3cret"
 def sign(body: bytes, ts: int, secret: str = SECRET) -> str:
     mac = hmac.new(secret.encode(), str(ts).encode() + b"." + body, hashlib.sha256).hexdigest()
     return f"t={ts},v1={mac}"
+
+
+def verify_signature(secrets: list[str], header: str, body: bytes, now) -> bool:
+    """True when any of these plain secrets signed the header (what the webhook checks, via `match_signature`)."""
+    return match_signature([OutcomeSecret(s) for s in secrets], header, body, now) is not None
 
 
 def test_signature_accepts_valid_and_any_configured_secret():
