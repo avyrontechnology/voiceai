@@ -32,20 +32,49 @@ logger: logging.Logger = get_logger(C.MODULE_NAME)
 RESOLVABLE = (C.AttemptState.ACCEPTED, C.AttemptState.UNKNOWN)
 
 
-def verify_signature(secrets: Sequence[str], header: str, body: bytes, now: datetime) -> bool:
-    """Check Talko's `t=<unix>,v1=<hex>` header: HMAC-SHA256 over `"<t>.<body>"`, constant time, bounded skew."""
+@dataclass(frozen=True)
+class OutcomeSecret:
+    """One signing secret; `partner_id` binds it to the partner it was issued for (None = any, the legacy form)."""
+
+    value: str
+    partner_id: str | None = None
+
+
+def parse_outcome_secrets(entries: Sequence[str]) -> tuple[OutcomeSecret, ...]:
+    """`secret` or `partner_id:secret` per entry. Secrets are url-safe, so the last `:` always splits them."""
+    out: list[OutcomeSecret] = []
+    for raw in entries:
+        entry = raw.strip()
+        if not entry:
+            continue
+        partner, sep, value = entry.rpartition(":")
+        out.append(OutcomeSecret(value, partner or None) if sep and value else OutcomeSecret(entry))
+    return tuple(out)
+
+
+def match_signature(secrets: Sequence[OutcomeSecret], header: str, body: bytes, now: datetime) -> OutcomeSecret | None:
+    """Check Talko's `t=<unix>,v1=<hex>` header: HMAC-SHA256 over `"<t>.<body>"`, constant time, bounded skew.
+
+    Returns the secret that signed it (so the caller can hold the event to that secret's partner), else None.
+    """
     parts = dict(item.split("=", 1) for item in header.split(",") if "=" in item)
     stamp, given = parts.get("t", ""), parts.get("v1", "")
     if not stamp.isdigit() or not given:
-        return False
+        return None
     if abs(now.timestamp() - int(stamp)) > C.OUTCOME_TOLERANCE_SECONDS:
-        return False
+        return None
     message = stamp.encode() + b"." + body
-    ok = False
+    matched: OutcomeSecret | None = None
     for secret in secrets:  # no early exit: timing must not reveal which secret matched
-        expected = hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
-        ok |= hmac.compare_digest(expected, given)
-    return ok
+        expected = hmac.new(secret.value.encode(), message, hashlib.sha256).hexdigest()
+        if hmac.compare_digest(expected, given) and matched is None:
+            matched = secret
+    return matched
+
+
+def verify_signature(secrets: Sequence[str], header: str, body: bytes, now: datetime) -> bool:
+    """True when any plain secret signed the header."""
+    return match_signature([OutcomeSecret(s) for s in secrets], header, body, now) is not None
 
 
 def classify(call_status: str | None, talk_time: object, detail: dict[str, str | int] | None = None) -> OutcomeReport:
@@ -80,10 +109,19 @@ class OutcomeProcessor:
     clock: Clock
     unit: Unit = unit_random
 
-    async def apply(self, attempt_id: str, report: OutcomeReport, event_id: str | None = None) -> str:
-        """Returns `ignored` (unknown ref), `deferred` (dial still in flight), `duplicate` or `applied`."""
+    async def apply(
+        self, attempt_id: str, report: OutcomeReport, event_id: str | None = None, partner_id: str | None = None
+    ) -> str:
+        """Returns `ignored` (unknown ref or another partner's), `deferred` (dial in flight), `duplicate` or `applied`.
+
+        `partner_id` is the partner whose secret signed the event; a call that belongs to a different partner is
+        ignored, so one partner's secret can never settle another partner's attempt.
+        """
         attempt = await self.attempts.get(attempt_id)
         if attempt is None:
+            return "ignored"
+        if partner_id is not None and attempt.partner_id != partner_id:
+            logger.warning("outcome for another partner's attempt ignored (attempt %s)", attempt_id)
             return "ignored"
         if attempt.state == C.AttemptState.RESERVED:
             return "deferred"
