@@ -23,6 +23,7 @@ from voiceai.modules.campaigns.adapters.mongo import (
 from voiceai.modules.campaigns.adapters.redis_lease import RedisLeaseStore
 from voiceai.modules.campaigns.adapters.system import SystemClock, UuidIds
 from voiceai.modules.campaigns.adapters.talko_dial import build_talko_provider
+from voiceai.modules.campaigns.adapters.talko_outcomes import build_talko_outcome_source
 from voiceai.modules.campaigns.adapters.wallet_billing import build_wallet_billing
 from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor
 from voiceai.modules.campaigns.core.policy import PackPolicy, load_pack
@@ -74,6 +75,7 @@ async def main() -> None:
         ids,
         env.campaign_claim_batch,
         OutcomeProcessor(attempts, recipients, campaigns, billing, clock),
+        outcome_source=None if env.campaign_dial_provider == "fake" else build_talko_outcome_source(),
     )
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):

@@ -87,6 +87,22 @@ class TalkoPartnerTelephonyClient(TalkoGRPCClient):
         response = await self.stub.PlaceCall(request, timeout=timeout)
         return {"call_id": response.call_id, "message": response.message}
 
+    async def get_call_by_ref(self, *, partner_id: str, external_ref: str, timeout: float) -> dict:
+        """Read-only, single attempt: every failure propagates so the reconciler just tries again next round."""
+        request = partner_telephony_pb2.GetCallByRefRequest(partner_id=partner_id, external_ref=external_ref)
+        response = await self.stub.GetCallByRef(request, timeout=timeout)
+        return {
+            "found": response.found,
+            "finished": response.finished,
+            "call_id": response.call_id,
+            "call_status": response.call_status,
+            "talk_time": response.talk_time,
+            "total_call_duration": response.total_call_duration,
+            "call_recording": response.call_recording,
+            "hangup_cause": response.hangup_cause,
+            "hangup_by": response.hangup_by,
+        }
+
     @TalkoGRPCClient.call_with_retry
     async def list_dids(self, *, talko_api_key: str, limit: int = 200) -> list[dict] | None:
         logger.info("Sending ListDids request")
