@@ -199,7 +199,7 @@ async def test_campaign_carries_the_tenants_partner_and_unlinked_tenants_are_ref
 SECRET = "hook-secret"
 
 
-def _hook_client(wallet: Any) -> AsyncClient:
+def _hook_client(wallet: Any, secrets: tuple[str, ...] = (SECRET,)) -> AsyncClient:
     from voiceai.core.container_extras import build_campaigns_service
     from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor
 
@@ -212,7 +212,7 @@ def _hook_client(wallet: Any) -> AsyncClient:
             real._repo.attempts, real._repo.recipients, real._repo.campaigns, wallet, real._clock
         )
         return CampaignsService(
-            real._repo, real._clock, real._ids, env.campaigns_v2_tenants, StaticPartners(), outcomes, (SECRET,)
+            real._repo, real._clock, real._ids, env.campaigns_v2_tenants, StaticPartners(), outcomes, secrets
         )
 
     container.campaigns_service.override(providers.Factory(_svc))
@@ -355,3 +355,20 @@ async def test_report_and_timeline_routes_are_tenant_scoped_and_flag_gated():
     assert (await beta.get(f"{P}/{cid}/report")).status_code == 404
     assert (await beta.get(f"{P}/{cid}/recipients/{rid}/timeline")).status_code == 404
     assert (await a.get(f"{P}/{cid}/recipients/nope/timeline")).status_code == 404
+
+
+async def test_outcome_webhook_holds_a_bound_secret_to_its_own_partner():
+    from voiceai.core.container_extras import _CAMPAIGN_MEMORY as repo
+    from voiceai.core.container_extras import build_campaigns_service
+
+    build_campaigns_service(Environment(), None, None)
+    await _seed_attempt("att-bound")
+    payload = {"external_ref": "att-bound", "call_status": "answered", "talk_time": 30}
+    body, headers = _signed(payload)
+    wallet = FakeWallet()
+    wrong = _hook_client(wallet, (f"p-other:{SECRET}",))
+    assert (await wrong.post(f"{P}/outcomes", content=body, headers=headers)).json()["data"]["result"] == "ignored"
+    assert repo.attempts.rows["att-bound"].state.value == "accepted" and wallet.calls == 0
+    right = _hook_client(wallet, (f"p-acme:{SECRET}",))
+    assert (await right.post(f"{P}/outcomes", content=body, headers=headers)).json()["data"]["result"] == "applied"
+    assert wallet.calls == 1

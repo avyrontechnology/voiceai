@@ -9,7 +9,13 @@ from typing import Any
 from voiceai.common.logger import get_logger
 from voiceai.modules.campaigns import constants as C
 from voiceai.modules.campaigns.core.ingest import bad_compliance_value, normalize_phone, parse_chunk
-from voiceai.modules.campaigns.core.outcomes import OutcomeProcessor, classify, outcome_detail, verify_signature
+from voiceai.modules.campaigns.core.outcomes import (
+    OutcomeProcessor,
+    classify,
+    match_signature,
+    outcome_detail,
+    parse_outcome_secrets,
+)
 from voiceai.modules.campaigns.core.report import build_report
 from voiceai.modules.campaigns.core.scheduler import estimate_eta
 from voiceai.modules.campaigns.errors import (
@@ -55,7 +61,7 @@ class CampaignsService:
         outcome_secrets: tuple[str, ...] = (),
     ) -> None:
         self._repo, self._clock, self._ids, self._enabled = repo, clock, ids, enabled_tenants
-        self._partners, self._outcomes, self._secrets = partners, outcomes, outcome_secrets
+        self._partners, self._outcomes, self._secrets = partners, outcomes, parse_outcome_secrets(outcome_secrets)
 
     def _gate(self, tenant_id: str) -> None:
         if not tenant_allowed(self._enabled, tenant_id):
@@ -303,12 +309,12 @@ class CampaignsService:
 
     async def receive_outcome(self, body: bytes, signature: str, event_id: str | None) -> dict[str, str]:
         """Authenticate a Talko `call.completed` delivery and apply it. Unknown refs answer 200 `ignored`."""
-        if (
-            self._outcomes is None
-            or not self._secrets
-            or len(body) > C.OUTCOME_BODY_MAX_BYTES
-            or not verify_signature(self._secrets, signature, body, self._clock.now())
-        ):
+        signer = (
+            None
+            if self._outcomes is None or not self._secrets or len(body) > C.OUTCOME_BODY_MAX_BYTES
+            else match_signature(self._secrets, signature, body, self._clock.now())
+        )
+        if signer is None:
             raise CampaignSignatureError(C.SIGNATURE_MESSAGE)
         try:
             payload = json.loads(body)
@@ -318,7 +324,7 @@ class CampaignsService:
             raise CampaignInvalidError(C.BAD_OUTCOME_MESSAGE) from exc
         if not isinstance(ref, str) or not ref:
             return {"result": "ignored"}
-        result = await self._outcomes.apply(ref, report, event_id)
+        result = await self._outcomes.apply(ref, report, event_id, signer.partner_id)
         if result == "deferred":
             raise CampaignUnavailableError(C.DEFERRED_MESSAGE)
         return {"result": result}

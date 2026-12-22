@@ -140,3 +140,40 @@ async def test_reconcile_handles_naive_datetimes_as_mongo_returns_them():
     row.started_at = row.started_at.replace(tzinfo=None)
     await proc.reconcile(None)
     assert w.attempts.rows[attempt.attempt_id].state == AS.UNKNOWN
+
+
+# ---- partner-bound webhook secrets (spec 0102) ----
+from voiceai.modules.campaigns.core.outcomes import OutcomeSecret, match_signature, parse_outcome_secrets  # noqa: E402
+from voiceai.modules.campaigns.tests.test_outcomes import sign  # noqa: E402
+
+
+def test_secret_entries_parse_with_and_without_a_partner():
+    got = parse_outcome_secrets(["plain-secret", "acme:abc_DEF-123", " ", "a:b:sec"])
+    assert got == (OutcomeSecret("plain-secret"), OutcomeSecret("abc_DEF-123", "acme"), OutcomeSecret("sec", "a:b"))
+
+
+def test_match_returns_the_signing_secret_and_nothing_for_a_stranger():
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    secrets = parse_outcome_secrets(["acme:s-one", "globex:s-two"])
+    header = sign(b"{}", int(now.timestamp()), "s-two")
+    assert match_signature(secrets, header, b"{}", now) == OutcomeSecret("s-two", "globex")
+    assert match_signature(secrets, sign(b"{}", int(now.timestamp()), "nope"), b"{}", now) is None
+
+
+async def test_a_partners_secret_cannot_settle_another_partners_attempt():
+    w = World(1)
+    attempt, rid, proc, wallet = await dialed(w)
+    owner = w.attempts.rows[attempt.attempt_id].partner_id
+    report = OutcomeReport(AS.ANSWERED, 20)
+    assert await proc.apply(attempt.attempt_id, report, "e1", partner_id=owner + "-other") == "ignored"
+    assert w.attempts.rows[attempt.attempt_id].state == AS.ACCEPTED and not wallet.charges
+    assert await proc.apply(attempt.attempt_id, report, "e2", partner_id=owner) == "applied"
+    assert len(wallet.charges) == 1
+
+
+async def test_unbound_secret_still_applies_for_any_partner():
+    w = World(1)
+    attempt, _, proc, _ = await dialed(w)
+    assert await proc.apply(attempt.attempt_id, OutcomeReport(AS.MISSED, 0), "e1", partner_id=None) == "applied"
